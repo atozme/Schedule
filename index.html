@@ -107,6 +107,7 @@ input, textarea { font: inherit; color: inherit; }
 .logd { font-size: 13px; color: var(--sub); font-weight: 700; margin: 12px 0 2px; }
 .logi { font-size: 14.5px; padding: 3px 0; display: flex; gap: 8px; }
 .logi small { color: var(--faint); width: 40px; flex-shrink: 0; }
+.pinmk { color: var(--faint); font-size: 12px; margin-left: 5px; }
 .day-h .menu { margin-left: auto; color: var(--faint); font-size: 18px; padding: 0 4px; }
 .items { list-style: none; }
 .it { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px 7px 12px; position: relative; background: var(--card); transition: background .15s, opacity .2s, transform .2s; }
@@ -369,9 +370,18 @@ function renderFuture() {
 }
 
 /* 날마다의 계획 */
+/* 자리 고정: 시간 없는 줄 중 '항상 맨 위' / '항상 맨 아래'로 정해 둔 이름은 그 자리로 (이름 기준이라 자동 반복에도 적용) */
+function pinOf(it) { return !it.time && it.kind !== 'bring' && it.kind !== 'buy' && S.pins ? S.pins[it.text] || '' : ''; }
+function pinOrder(k) {
+  var list = S.days[k], top = [], mid = [], bot = [];
+  list.forEach(function (it) { var p = pinOf(it); (p === 'top' ? top : p === 'bottom' ? bot : mid).push(it); });
+  var out = top.concat(mid, bot);
+  if (out.some(function (x, i) { return x !== list[i]; })) { S.days[k] = out; save(); }
+}
 function renderDays() {
   var t = todayKey(), keys = Object.keys(S.days).sort(), h = '';
   keys.forEach(function (k) {
+    pinOrder(k);
     var d = parse(k), dd = diffDays(k);
     var lbl = dd === 0 ? '<span class="dl today">오늘</span>' : dd === 1 ? '<span class="dl">내일</span>' : dd === 2 ? '<span class="dl">모레</span>' : dd < 0 ? '<span class="dl past">지난 날 · 남은 일 정리</span>' : '<span class="dl">' + dd + '일 뒤</span>';
     h += '<section class="day" data-day="' + k + '"><div class="day-h"><span class="dn">' + DOW[d.getDay()] + ' ' + d.getDate() + '</span><span class="dl">' + (d.getMonth() + 1) + '월</span>' + lbl +
@@ -399,7 +409,7 @@ function renderDays() {
             ? '<span class="tx"><span class="tag ' + it.kind + '" onclick="openItem(\'' + k + '\',\'' + it.id + '\')">' + (it.kind === 'buy' ? '살 것' : '챙길 것') + '</span>' +
               (it.kind === 'buy' && it.store ? '<span class="store" onclick="openItem(\'' + k + '\',\'' + it.id + '\')">' + esc(it.store) + '</span>' : '') + things(it).map(function (t, n) {
                 return '<button class="thing" onclick="takeThing(\'' + k + '\',\'' + it.id + '\',' + n + ', this)">' + esc(t) + '</button>'; }).join('') + '</span>'
-            : '<span class="tx" onclick="openItem(\'' + k + '\',\'' + it.id + '\')">' + (it.kind ? '<span class="tag ' + it.kind + '">' + ({ routine: '반복' })[it.kind] + '</span>' : '') + esc(it.text) + '</span>') +
+            : '<span class="tx" onclick="openItem(\'' + k + '\',\'' + it.id + '\')">' + (it.kind ? '<span class="tag ' + it.kind + '">' + ({ routine: '반복' })[it.kind] + '</span>' : '') + esc(it.text) + (pinOf(it) ? '<span class="pinmk">' + (pinOf(it) === 'top' ? '⤒' : '⤓') + '</span>' : '') + '</span>') +
           '<span class="handle" data-drag="' + it.id + '">≡</span></li>';
       }
     });
@@ -589,14 +599,18 @@ function openItem(k, id) {
     '<div class="field"><label>시간 (비워 두면 시간 없음)</label><input type="text" class="tin" inputmode="decimal" placeholder="예: 17:00, 1700, 17" autocomplete="off" onblur="fixTime(this)" id="e_time" value="' + (it.time || '') + '"></div>' +
     (buy ? storeField(it.store) : '') +
     (bring ? thingEditor(buy) : '<div class="field"><label>내용</label><input type="text" id="e_text" value="' + esc(it.text) + '"></div>') +
+    (bring ? '' : '<div class="field"><label>자리 (시간 없을 때 · 같은 이름은 앞으로도 계속)</label><div class="chips" id="e_pin">' +
+      [['', '보통'], ['top', '⤒ 항상 맨 위'], ['bottom', '⤓ 항상 맨 아래']].map(function (o) { return '<button data-p="' + o[0] + '" class="' + (((S.pins || {})[it.text] || '') === o[0] ? 'on' : '') + '" onclick="pickPin(this)">' + o[1] + '</button>'; }).join('') + '</div></div>') +
     '<div class="field"><label>날짜 옮기기</label><input type="date" id="e_date" value="' + k + '"></div>' +
     '<div class="btns"><button class="btn red" onclick="delItem(\'' + k + '\',\'' + id + '\')">지우기</button><button class="btn" onclick="insertBelow(\'' + k + '\',\'' + id + '\')">아래에 넣기</button><button class="btn pri" onclick="saveItem(\'' + k + '\',\'' + id + '\')">저장</button></div>');;
   if (bring) drawEThings();
 }
+function pickPin(b) { b.parentNode.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); }); }
 function saveItem(k, id) {
   var list = S.days[k], i = list.findIndex(function (x) { return x.id === id; }); if (i < 0) return;
   var it = list[i], nt = tv('e_time'), nd = document.getElementById('e_date').value || k;
   if (nt === null) return;
+  var pinEl = document.querySelector('#e_pin button.on'), oldText = it.text;
   if (it.kind === 'bring' || it.kind === 'buy') {
     var pend = document.getElementById('e_new'); if (pend && pend.value.trim()) addEThing();   // 입력해 두고 '추가' 안 눌렀어도 넣기
     if (!_eThings.length) { delItem(k, id); return; }
@@ -608,6 +622,11 @@ function saveItem(k, id) {
   if (!ntext) return;
   var timeChanged = nt !== it.time;
   it.text = ntext; it.time = nt;
+  if (pinEl) {
+    S.pins = S.pins || {};
+    if (oldText !== ntext && S.pins[oldText] && !pinEl.dataset.p) delete S.pins[oldText];
+    if (pinEl.dataset.p) S.pins[ntext] = pinEl.dataset.p; else delete S.pins[ntext];
+  }
   if (it.kind === 'bring' || it.kind === 'buy') it.things = _eThings.slice();
   if (nd !== k) {
     list.splice(i, 1);
