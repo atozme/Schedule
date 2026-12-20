@@ -754,7 +754,22 @@ function futureDate(m, d) {  // '3월 5일' → 앞으로 올 그 날짜 (지났
   if (dt < new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)) dt.setFullYear(dt.getFullYear() + 1);
   return key(dt);
 }
-var RE_EVENT = /^(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*\(?[월화수목금토일](?:요일)?\)?)?\s*(\d{1,2}:\d{2})?\s*(.*)$/;
+// 날짜 줄: '12월 27일', '12/27', '12.27', '2027년 1월 3일', 요일 '(토)'·'토요일', 시간 '19:30'·'오후 7시'·'7시 반' 모두 받기
+var RE_EVENT = /^(?:(\d{4})\s*[년.\/-]\s*)?(\d{1,2})\s*(?:월\s*(\d{1,2})\s*일?|[.\/](\d{1,2})(?![\d:]))\.?\s*(?:\(\s*[월화수목금토일](?:요일)?\s*\)|[월화수목금토일]요일|[월화수목금토일](?=\s|$))?\s*(?:(오전|오후)\s*)?(\d{1,2}:\d{2}|\d{1,2}\s*시(?:\s*\d{1,2}\s*분|\s*반)?)?\s*[-–~:]?\s*(.*)$/;
+function evParse(l) {
+  var m = l.match(RE_EVENT); if (!m) return null;
+  var mo = +m[2], d = +(m[3] || m[4]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  var date = m[1] ? m[1] + '-' + pad(mo) + '-' + pad(d) : futureDate(mo, d), time = '';
+  if (m[6]) {
+    var h, mi = 0;
+    if (m[6].indexOf(':') >= 0) { h = +m[6].split(':')[0]; mi = +m[6].split(':')[1]; }
+    else { h = +m[6].match(/\d+/)[0]; var mm = m[6].match(/(\d+)\s*분/); if (mm) mi = +mm[1]; if (/반/.test(m[6])) mi = 30; }
+    if (m[5] === '오후' && h < 12) h += 12; if (m[5] === '오전' && h === 12) h = 0;
+    if (h < 24 && mi < 60) time = pad(h) + ':' + pad(mi);
+  }
+  return { date: date, time: time, text: (m[7] || '').trim() };
+}
 var RE_DAY = /^([일월화수목금토])(?:요일)?\s*(\d{1,2})(?:일)?$/;
 var RE_TIME = /^(\d{1,2}):(\d{2})\s*(.*)$/;
 function isBringLine(l) {
@@ -772,8 +787,13 @@ function analyzeImport() {
   lines.forEach(function (l, idx) {
     if (idx === lines.indexOf(title) && /^일정$/.test(title)) return;      // 메모 제목 '일정'은 건너뜀
     if (!l) { if (mode === 'event') lastEv = null; if (mode === 'day') mode = null; flush(); return; }
-    var mE = l.match(RE_EVENT), mD = l.match(RE_DAY), mT = l.match(RE_TIME);
+    var mD = l.match(RE_DAY), mT = l.match(RE_TIME), mE = mT ? null : evParse(l);
     if (mD) { flush(); mode = 'day'; curDay = nearDate(+mD[2]); R.days[curDay] = R.days[curDay] || []; return; }
+    if (mE) {   // 날짜가 적힌 줄은 어디에 있든 앞으로의 일정 (글자 없이 날짜만 있으면 다음 줄이 내용)
+      R.events.push(mE);
+      if (mode === 'day') return;   // 하루 계획 중간에 있던 날짜 줄이면, 아래 줄은 계속 그날 계획
+      flush(); mode = 'event'; lastEv = mE; return;
+    }
     if (mode === 'day') {
       if (mT) R.days[curDay].push({ time: pad(+mT[1]) + ':' + mT[2], text: mT[3] || '', kind: '' });
       else if (isBringLine(l)) {
@@ -783,11 +803,6 @@ function analyzeImport() {
       }
       else R.days[curDay].push({ time: '', text: l, kind: S.presets.routine.indexOf(l) >= 0 ? 'routine' : '' });
       return;
-    }
-    if (mE && mE[4] !== undefined && (mE[3] || mE[4])) {
-      flush(); mode = 'event';
-      lastEv = { date: futureDate(+mE[1], +mE[2]), time: mE[3] ? pad(+mE[3].split(':')[0]) + ':' + mE[3].split(':')[1] : '', text: mE[4] || '' };
-      R.events.push(lastEv); return;
     }
     if (mode === 'event' && lastEv) { lastEv.text = (lastEv.text ? lastEv.text + ' · ' : '') + l; return; }   // 바로 아래 줄은 설명
     mode = null; block.push(l);
