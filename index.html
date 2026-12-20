@@ -374,16 +374,39 @@ function renderFuture() {
 // 그날 날짜의 '앞으로의 일정'을 하루 목록 안에 자리표로 넣어 둠 → 다른 줄처럼 끌어서 옮길 수 있음
 function syncEventRows() {
   var ch = false, byId = {};
+  S.evGone = S.evGone || {};
+  Object.keys(S.evGone).forEach(function (k) { if (!S.days[k]) { delete S.evGone[k]; ch = true; } });
   S.events.forEach(function (e) { byId[e.id] = e; });
   Object.keys(S.days).forEach(function (k) {
     var list = S.days[k], keep = list.filter(function (it) { if (it.kind !== 'event') return true; var e = byId[it.ev]; if (e && e.date === k) { if ((it.time || '') !== (e.time || '')) { it.time = e.time || ''; ch = true; } return true; } return false; });
     if (keep.length !== list.length) { S.days[k] = list = keep; ch = true; }
     S.events.forEach(function (e) {
       if (e.date !== k || list.some(function (it) { return it.kind === 'event' && it.ev === e.id; })) return;
+      if ((S.evGone[k] || []).indexOf(e.id) >= 0) return;   // 하루 칸에서 끝낸 것은 다시 안 넣음
       list.splice(placeIndex(list, e.time || ''), 0, { id: uid(), kind: 'event', ev: e.id, time: e.time || '', text: '' }); ch = true;
     });
   });
   if (ch) save();
+}
+/* 하루 칸의 일정 줄: 끝내도 그 칸에서만 사라지고, 맨 위 '앞으로의 일정'에는 직접 지울 때까지 남음 */
+function doneEventRow(k, rowId, btn) {
+  var list = S.days[k], i = list.findIndex(function (x) { return x.id === rowId; }); if (i < 0) return;
+  var it = list[i], e = evOf(it);
+  if (firstTap(it)) return;
+  var lg = logDone(e ? e.text : '일정', 'event', k);
+  btn.closest('.it').classList.add('gone');
+  setTimeout(function () {
+    list.splice(i, 1); (S.evGone[k] = S.evGone[k] || []).push(it.ev); save(); renderDays();
+    toast('“' + (e ? e.text : '일정').slice(0, 14) + '” 완료', function () {
+      unlog(lg); S.evGone[k] = (S.evGone[k] || []).filter(function (x) { return x !== it.ev; });
+      S.days[k].splice(i, 0, it); save(); render();
+    });
+  }, 180);
+}
+function evRowText(k, rowId) {
+  var it = S.days[k].find(function (x) { return x.id === rowId; }); if (!it) return;
+  if (unmark(it)) return;
+  openEvent(it.ev);
 }
 function evOf(it) { return S.events.find(function (e) { return e.id === it.ev; }); }
 function pinOf(it) { return !it.time && it.kind !== 'bring' && it.kind !== 'buy' && S.pins ? S.pins[it.text] || '' : ''; }
@@ -407,9 +430,9 @@ function renderDays() {
     if (!merged.length) h += '<li class="empty-day">아직 계획이 없어요.</li>';
     merged.forEach(function (m) {
       if (m.e) {
-        h += '<li class="it' + (m.e.done ? ' done' : '') + '" data-id="' + m.x.id + '" data-ev="' + m.e.id + '"><button class="chk" onclick="doneEvent(\'' + m.e.id + '\', this)" aria-label="완료"></button>' +
+        h += '<li class="it' + (m.x.done ? ' done' : '') + '" data-id="' + m.x.id + '" data-ev="' + m.e.id + '"><button class="chk" onclick="doneEventRow(\'' + k + '\',\'' + m.x.id + '\', this)" aria-label="완료"></button>' +
           '<span class="tm' + (m.e.time ? '' : ' none') + '">' + (m.e.time || '--:--') + '</span>' +
-          '<span class="tx" onclick="openEvent(\'' + m.e.id + '\')"><span class="tag event">일정</span>' + esc(m.e.text) + '</span><span class="handle" data-drag="' + m.x.id + '">≡</span></li>';
+          '<span class="tx" onclick="evRowText(\'' + k + '\',\'' + m.x.id + '\')"><span class="tag event">일정</span>' + esc(m.e.text) + '</span><span class="handle" data-drag="' + m.x.id + '">≡</span></li>';
       } else {
         var it = m.x;
         h += '<li class="it' + (it.done ? ' done' : '') + '" data-id="' + it.id + '"><button class="chk" onclick="doneItem(\'' + k + '\',\'' + it.id + '\', this)" aria-label="완료"></button>' +
