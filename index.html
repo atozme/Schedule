@@ -59,6 +59,9 @@ input, textarea { font: inherit; color: inherit; }
 .dday.past { color: var(--faint); }
 .carry-bn { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 11px 14px; border-radius: 14px; background: #fff4e0; color: #8a5a00; font-size: 14.5px; font-weight: 600; text-align: left; }
 .carry-bn b { margin-left: auto; font-size: 13px; }
+.backup-bn { background: #e8f1ff; color: #2f6fde; cursor: pointer; }
+.backup-bn button { font-size: 12.5px; font-weight: 500; opacity: .7; padding: 0 0 0 4px; }
+@media (prefers-color-scheme: dark) { .backup-bn { background: #1d2c44; color: #8ab4ff; } }
 @media (prefers-color-scheme: dark) { .carry-bn { background: #3a2c12; color: #f0c46a; } }
 .carry-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
 .carry-row input { width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0; }
@@ -83,6 +86,18 @@ input, textarea { font: inherit; color: inherit; }
 .day-h .dl { font-size: 13px; color: var(--sub); }
 .day-h .dl.today { color: var(--accent); font-weight: 700; }
 .day-h .dl.past { color: var(--red); }
+.wx { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 16px 6px; font-size: 13.5px; color: var(--sub); }
+.wx b { color: var(--text); font-weight: 700; }
+.wx .umb { font-size: 12.5px; font-weight: 600; color: #2f6fde; background: #e8f1ff; border-radius: 10px; padding: 1px 9px; }
+@media (prefers-color-scheme: dark) { .wx .umb { background: #1d2c44; color: #8ab4ff; } }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.chips button { background: var(--chip); border-radius: 14px; padding: 4px 11px; font-size: 14px; }
+.chips button.on { background: var(--accent); color: #fff; }
+.arow { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.arow .s { margin-left: auto; font-size: 12.5px; color: var(--sub); white-space: nowrap; }
+.logd { font-size: 13px; color: var(--sub); font-weight: 700; margin: 12px 0 2px; }
+.logi { font-size: 14.5px; padding: 3px 0; display: flex; gap: 8px; }
+.logi small { color: var(--faint); width: 40px; flex-shrink: 0; }
 .day-h .menu { margin-left: auto; color: var(--faint); font-size: 18px; padding: 0 4px; }
 .items { list-style: none; }
 .it { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px 7px 12px; position: relative; background: var(--card); transition: background .15s, opacity .2s, transform .2s; }
@@ -177,6 +192,7 @@ input, textarea { font: inherit; color: inherit; }
 </section>
 
 <!-- 지난 날 남은 일 -->
+<div id="backupBanner"></div>
 <div id="carryBanner"></div>
 <!-- 날마다의 계획 -->
 <div id="days"></div>
@@ -222,7 +238,8 @@ function defaults() {
       { id: uid(), title: '살 것', type: 'list', items: [], open: false },
       { id: uid(), title: '메모', type: 'text', text: '', open: false }
     ],
-    futureOpen: true, nearDays: 7
+    futureOpen: true, nearDays: 7,
+    autos: [], autoDone: {}, log: {}, stores: []
   };
 }
 function load() {
@@ -269,10 +286,10 @@ function rollYearly() {
 /* 지난 날 중 비어 있는 날은 지움 */
 function cleanDays() {
   var t = todayKey(), ch = false;
-  Object.keys(S.days).forEach(function (k) { if (k < t && !S.days[k].length && !eventsOn(k).length) { delete S.days[k]; ch = true; } });
+  Object.keys(S.days).forEach(function (k) { if (k < t && !S.days[k].length) { delete S.days[k]; ch = true; } });
   if (ch) save();
 }
-function eventsOn(k) { return []; }
+function eventsOn(k) { return S.events.filter(function (e) { return e.date === k; }); }
 
 /* =========================================================
    그리기
@@ -281,7 +298,7 @@ function render() {
   var now = new Date();
   document.getElementById('todayLbl').textContent = (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' + DOW[now.getDay()] + '요일';
   if (!S.days[todayKey()]) S.days[todayKey()] = [];   // 오늘 칸은 항상 있음
-  renderFuture(); renderCarry(); renderDays(); renderMemos();
+  applyAutos(); renderFuture(); renderBackup(); renderCarry(); renderDays(); renderWeather(); renderMemos();
 }
 
 /* 앞으로의 일정: 화면에 하루 칸이 아직 없는 날짜의 일정 */
@@ -325,7 +342,7 @@ function renderDays() {
     var d = parse(k), dd = diffDays(k);
     var lbl = dd === 0 ? '<span class="dl today">오늘</span>' : dd === 1 ? '<span class="dl">내일</span>' : dd === 2 ? '<span class="dl">모레</span>' : dd < 0 ? '<span class="dl past">지난 날 · 남은 일 정리</span>' : '<span class="dl">' + dd + '일 뒤</span>';
     h += '<section class="day" data-day="' + k + '"><div class="day-h"><span class="dn">' + DOW[d.getDay()] + ' ' + d.getDate() + '</span><span class="dl">' + (d.getMonth() + 1) + '월</span>' + lbl +
-      '<button class="menu" onclick="dayMenu(\'' + k + '\')">⋯</button></div>';
+      '<button class="menu" onclick="dayMenu(\'' + k + '\')">⋯</button></div>' + (dd >= 0 && dd <= 7 ? '<div class="wx" data-wx="' + k + '"></div>' : '');
     var evs = eventsOn(k);
     h += '<ul class="items" data-day="' + k + '">';
     // 그날의 '앞으로의 일정'은 시간 순서에 맞춰 함께 보여 줌 (끌어서 옮기지는 않음)
@@ -338,7 +355,7 @@ function renderDays() {
     if (!merged.length) h += '<li class="empty-day">아직 계획이 없어요.</li>';
     merged.forEach(function (m) {
       if (m.e) {
-        h += '<li class="it" data-ev="' + m.e.id + '"><button class="chk" onclick="doneEvent(\'' + m.e.id + '\', this)" aria-label="완료"></button>' +
+        h += '<li class="it' + (m.e.done ? ' done' : '') + '" data-ev="' + m.e.id + '"><button class="chk" onclick="doneEvent(\'' + m.e.id + '\', this)" aria-label="완료"></button>' +
           '<span class="tm' + (m.e.time ? '' : ' none') + '">' + (m.e.time || '--:--') + '</span>' +
           '<span class="tx" onclick="openEvent(\'' + m.e.id + '\')"><span class="tag event">일정</span>' + esc(m.e.text) + '</span><span class="handle" style="visibility:hidden">≡</span></li>';
       } else {
@@ -407,11 +424,14 @@ function things(it) { return it.things || (it.text || '').split(' · ').filter(B
 function takeThing(k, id, n, btn) {
   var list = S.days[k], i = list.findIndex(function (x) { return x.id === id; }); if (i < 0) return;
   var it = list[i], arr = things(it).slice(), gone = arr.splice(n, 1)[0], before = JSON.parse(JSON.stringify(it));
+  var buy = it.kind === 'buy', lg = buy ? logDone('샀음: ' + gone + (it.store ? ' (' + it.store + ')' : ''), 'buy') : null, shopBefore = buy ? JSON.stringify(S.memos) : null;
+  if (buy) S.memos.forEach(function (m) { if (m.tab === 'shop' && m.items) m.items = m.items.filter(function (x) { return x.text !== gone; }); });
   btn.classList.add('bye');
   setTimeout(function () {
     if (arr.length) { it.things = arr; it.text = arr.join(' · '); } else list.splice(i, 1);
     save(); renderDays();
-    toast(arr.length ? '“' + gone + '” 챙김' : '다 챙겼어요', function () {
+    toast(buy ? (arr.length ? '“' + gone + '” 샀어요' : '다 샀어요') : (arr.length ? '“' + gone + '” 챙김' : '다 챙겼어요'), function () {
+      if (buy) { unlog(lg); S.memos = JSON.parse(shopBefore); }
       var j = S.days[k].findIndex(function (x) { return x.id === id; });
       if (j >= 0) S.days[k][j] = before; else S.days[k].splice(i, 0, before);
       save(); renderDays();
@@ -426,21 +446,25 @@ function doneItem(k, id, btn) {
   if (i < 0) return;
   var it = list[i], li = btn.closest('.it');
   if (firstTap(it)) return;
+  var lg = logDone(itemLabel(it), it.kind || 'todo');
   li.classList.add('gone');
   setTimeout(function () {
     list.splice(i, 1); save(); renderDays();
-    toast('“' + it.text.slice(0, 14) + '” 완료', function () { S.days[k] = S.days[k] || []; S.days[k].splice(i, 0, it); save(); render(); });
+    toast('“' + it.text.slice(0, 14) + '” 완료', function () { unlog(lg); S.days[k] = S.days[k] || []; S.days[k].splice(i, 0, it); save(); render(); });
   }, 180);
 }
 function doneEvent(id, btn) {
   var i = S.events.findIndex(function (e) { return e.id === id; }); if (i < 0) return;
   var e = S.events[i], li = btn.closest('.it');
+  if (firstTap(e)) return;
+  var lg = logDone(e.text, 'event');
   li.classList.add('gone');
   setTimeout(function () {
     var old = JSON.parse(JSON.stringify(e));
     S.events.splice(i, 1);
     save(); render();
     toast('“' + old.text.slice(0, 14) + '” 완료', function () {
+      unlog(lg);
       var j = S.events.findIndex(function (x) { return x.id === old.id; });
       if (j >= 0) S.events[j] = old; else S.events.splice(i, 0, old);
       save(); render();
@@ -450,16 +474,17 @@ function doneEvent(id, btn) {
 var _eThings = null, _eMode = 'bring';
 function drawEThings() {
   var box = document.getElementById('e_things'); if (!box) return;
-  var rest = _eMode === 'bring' ? S.presets.bring.filter(function (t) { return _eThings.indexOf(t) < 0; }) : [];
+  var rest = (_eMode === 'bring' ? S.presets.bring : shopList()).filter(function (t) { return _eThings.indexOf(t) < 0; });
   box.innerHTML = '<div class="hint" style="margin:0 0 4px">넣은 것 (누르면 빠져요)</div>' +
     (_eThings.length ? _eThings.map(function (t, i) { return '<button class="thing" style="background:var(--accent);color:#fff" onclick="_eThings.splice(' + i + ',1);drawEThings()">' + esc(t) + '</button>'; }).join('') : '<span class="hint">없음</span>') +
-    (rest.length ? '<div class="hint" style="margin:10px 0 4px">목록에서 더하기</div>' + rest.map(function (t) { return '<button class="thing" onclick="_eThings.push(this.textContent);drawEThings()">' + esc(t) + '</button>'; }).join('') : '');
+    (rest.length ? '<div class="hint" style="margin:10px 0 4px">' + (_eMode === 'buy' ? '쇼핑 탭 목록에서 더하기 (사면 쇼핑 탭에서도 지워져요)' : '목록에서 더하기') + '</div>' + rest.map(function (t) { return '<button class="thing" onclick="_eThings.push(this.textContent);drawEThings()">' + esc(t) + '</button>'; }).join('') : '');
 }
 function addEThing() {
   var inp = document.getElementById('e_new'), v = inp.value.trim(); if (!v) return;
   v.split(/\s*[·,，、]\s*/).filter(Boolean).forEach(function (t) { if (_eThings.indexOf(t) < 0) _eThings.push(t); });
   inp.value = ''; drawEThings(); inp.focus();
 }
+function shopList() { var r = []; S.memos.forEach(function (m) { if (m.tab === 'shop' && m.items) m.items.forEach(function (x) { if (r.indexOf(x.text) < 0) r.push(x.text); }); }); return r; }
 function thingEditor(buy) {
   return '<div class="field" id="e_things"></div>' +
     '<div class="addrow" style="padding:0 0 10px"><input type="text" id="e_new" placeholder="' + (buy ? '살 것 (쉼표로 여러 개: 통, 책, 공구)' : '직접 입력 (쉼표로 여러 개: 우산, 책)') + '" enterkeyhint="done" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addEThing()}"><button class="go" onclick="addEThing()">추가</button></div>' +
@@ -722,7 +747,7 @@ function drawPresets(type, k) {
     if (type === 'bring') h += '<div class="addrow" style="padding:4px 0 10px"><input type="text" id="p_direct" placeholder="직접 입력 (쉼표로 여러 개: 통, 책, 공구)" enterkeyhint="done" onkeydown="if(event.key===\'Enter\'){event.preventDefault();directPick(\'' + k + '\')}"><button class="go" onclick="directPick(\'' + k + '\')">추가</button></div>';
     h += '<div class="field"><label>시간 (없어도 돼요)</label><input type="time" id="p_time"></div>' +
       '<div class="btns"><button class="btn" onclick="_pickEdit=true;drawPresets(\'' + type + '\',\'' + k + '\')">목록 편집</button>' +
-      (type === 'bring' ? '<button class="btn" onclick="_pickSel=S.presets.bring.slice();drawPresets(\'bring\',\'' + k + '\')">전부</button>' : '') +
+      (type === 'bring' ? '<button class="btn" onclick="_pickSel=S.presets.bring.slice();drawPresets(\'bring\',\'' + k + '\')">전부</button>' : '<button class="btn" onclick="openAutos()">자동 반복</button>') +
       '<button class="btn pri" onclick="applyPresets(\'' + type + '\',\'' + k + '\')">넣기' + (_pickSel.length ? ' (' + _pickSel.length + ')' : '') + '</button></div>';
   }
   sheet(h);
@@ -813,9 +838,9 @@ function quickDelEvent(id, btn) {
   var row = btn.closest('.ev'); if (row) row.classList.add('gone');
   setTimeout(function () {
     var i = S.events.findIndex(function (e) { return e.id === id; }); if (i < 0) return;
-    var old = S.events[i];
+    var old = S.events[i], lg = logDone(old.text, 'event');
     S.events.splice(i, 1); save(); render();
-    toast('“' + old.text.slice(0, 14) + '” 지웠어요', function () { S.events.splice(i, 0, old); save(); render(); });
+    toast('“' + old.text.slice(0, 14) + '” 완료', function () { unlog(lg); S.events.splice(i, 0, old); save(); render(); });
   }, 180);
 }
 function delEvent(id) {
@@ -864,10 +889,11 @@ function addMemo(id) {
 function doneMemo(id, itemId, btn) {
   var m = M(id), i = m.items.findIndex(function (x) { return x.id === itemId; }), it = m.items[i];
   if (firstTap(it)) return;
+  var lg = logDone(m.title + ': ' + it.text, 'memo');
   btn.closest('.mi').classList.add('gone');
   setTimeout(function () {
     m.items.splice(i, 1); save(); renderMemos();
-    toast('“' + it.text.slice(0, 14) + '” 지움', function () { m.items.splice(i, 0, it); save(); renderMemos(); });
+    toast('“' + it.text.slice(0, 14) + '” 완료', function () { unlog(lg); m.items.splice(i, 0, it); save(); renderMemos(); });
   }, 180);
 }
 function editMemoItem(id, itemId) {
@@ -923,26 +949,231 @@ function bindMemoDrag() {
 }
 
 /* =========================================================
+   완료 기록: 끝내서 지운 일을 날짜별로 남김 (그냥 지우기는 안 남김)
+   ========================================================= */
+function logDone(text, kind) {
+  var k = todayKey(), n = new Date(), e = { id: uid(), t: pad(n.getHours()) + ':' + pad(n.getMinutes()), text: text, kind: kind };
+  S.log = S.log || {}; (S.log[k] = S.log[k] || []).push(e);
+  return { k: k, id: e.id };
+}
+function unlog(r) {
+  if (!r || !S.log[r.k]) return;
+  S.log[r.k] = S.log[r.k].filter(function (x) { return x.id !== r.id; });
+  if (!S.log[r.k].length) delete S.log[r.k];
+}
+function openLog() {
+  var keys = Object.keys(S.log || {}).sort().reverse(), h = '<h3>📒 완료 기록</h3>';
+  var total = keys.reduce(function (a, k) { return a + S.log[k].length; }, 0);
+  h += '<div class="hint">끝내고 지운 일이 날짜별로 남아요. (그냥 지우기·넘기기는 안 남아요) · 모두 ' + total + '개</div>';
+  if (!keys.length) h += '<div class="hint">아직 기록이 없어요.</div>';
+  var ico = { todo: '✔︎', routine: '🔁', bring: '🎒', buy: '🛒', event: '📅', memo: '📝' };
+  keys.slice(0, 60).forEach(function (k) {
+    var d = parse(k);
+    h += '<div class="logd">' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + DOW[d.getDay()] + ') · ' + S.log[k].length + '개</div>';
+    S.log[k].forEach(function (e) { h += '<div class="logi"><small>' + e.t + '</small><span>' + (ico[e.kind] || '✔︎') + ' ' + esc(e.text) + '</span></div>'; });
+  });
+  h += '<div class="btns"><button class="btn" onclick="closeSheet()">닫기</button></div>';
+  sheet(h);
+}
+
+/* =========================================================
+   자동 반복: 매일 / 요일 / 매월 며칠 — 오늘부터 있는 하루 칸에 한 번씩 저절로 들어감
+   (지워도 그날엔 다시 안 들어감)
+   ========================================================= */
+function autoMatch(a, k) {
+  var d = parse(k);
+  if (a.mode === 'daily') return true;
+  if (a.mode === 'week') return (a.days || []).indexOf(d.getDay()) >= 0;
+  if (a.mode === 'month') { var last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); return d.getDate() === Math.min(a.date, last); }
+  return false;
+}
+function applyAutos() {
+  var t = todayKey(), ch = false;
+  S.autoDone = S.autoDone || {};
+  Object.keys(S.autoDone).forEach(function (k) { if (k < t) { delete S.autoDone[k]; ch = true; } });
+  Object.keys(S.days).forEach(function (k) {
+    if (k < t) return;
+    (S.autos || []).forEach(function (a) {
+      if (a.from && k < a.from) return;
+      var done = S.autoDone[k] = S.autoDone[k] || [];
+      if (done.indexOf(a.id) >= 0 || !autoMatch(a, k)) return;
+      done.push(a.id); ch = true;
+      var list = S.days[k], it = { id: uid(), time: a.time || '', text: a.text, kind: 'routine' };
+      list.splice(placeIndex(list, it.time), 0, it);
+    });
+  });
+  if (ch) save();
+}
+function autoLabel(a) {
+  if (a.mode === 'daily') return '매일';
+  if (a.mode === 'week') { var ds = (a.days || []).slice().sort(function (x, y) { return ((x + 6) % 7) - ((y + 6) % 7); }); return ds.length === 7 ? '매일' : ds.map(function (x) { return DOW[x]; }).join('·') + '요일'; }
+  return '매월 ' + a.date + '일';
+}
+function openAutos() {
+  var h = '<h3>🔁 자동 반복</h3><div class="hint">정해 둔 날이 되면 그날 칸에 저절로 들어가요. 그날 지운 건 다시 안 들어가요.</div>';
+  (S.autos || []).forEach(function (a) {
+    h += '<div class="arow" onclick="editAuto(\'' + a.id + '\')"><span>' + (a.time ? '<b style="color:var(--accent)">' + a.time + '</b> ' : '') + esc(a.text) + '</span><span class="s">' + autoLabel(a) + ' ›</span></div>';
+  });
+  if (!(S.autos || []).length) h += '<div class="hint">아직 없어요.</div>';
+  h += '<div class="btns"><button class="btn" onclick="closeSheet()">닫기</button><button class="btn pri" onclick="editAuto()">+ 추가</button></div>';
+  sheet(h);
+}
+var _auto = null;
+function editAuto(id) {
+  var a = id ? S.autos.find(function (x) { return x.id === id; }) : null;
+  _auto = a ? JSON.parse(JSON.stringify(a)) : { id: uid(), text: '', time: '', mode: 'daily', days: [], date: new Date().getDate() };
+  drawAuto(!!a);
+}
+function drawAuto(exists) {
+  var a = _auto, keepT = document.getElementById('a_text') ? document.getElementById('a_text').value : a.text, keepTm = document.getElementById('a_time') ? document.getElementById('a_time').value : a.time;
+  a.text = keepT; a.time = keepTm;
+  var h = '<h3>' + (exists ? '자동 반복 고치기' : '자동 반복 추가') + '</h3>' +
+    '<div class="field"><label>할 일</label><input type="text" id="a_text" list="routineList" value="' + esc(a.text) + '" placeholder="예: 각종 출첵, 로또"><datalist id="routineList">' + S.presets.routine.map(function (r) { return '<option value="' + esc(r) + '">'; }).join('') + '</datalist></div>' +
+    '<div class="field"><label>시간 (없어도 돼요)</label><input type="time" id="a_time" value="' + (a.time || '') + '"></div>' +
+    '<div class="field"><label>언제</label><div class="chips">' +
+    [['daily', '매일'], ['week', '요일마다'], ['month', '매월']].map(function (m) { return '<button class="' + (a.mode === m[0] ? 'on' : '') + '" onclick="_auto.mode=\'' + m[0] + '\';drawAuto(' + exists + ')">' + m[1] + '</button>'; }).join('') + '</div>';
+  if (a.mode === 'week') h += '<div class="chips">' + [1, 2, 3, 4, 5, 6, 0].map(function (d) { return '<button class="' + (a.days.indexOf(d) >= 0 ? 'on' : '') + '" onclick="toggleAutoDay(' + d + ',' + exists + ')">' + DOW[d] + '</button>'; }).join('') + '</div>';
+  if (a.mode === 'month') h += '<div class="row2" style="align-items:center;gap:8px"><input type="number" id="a_date" min="1" max="31" value="' + a.date + '" style="width:90px" oninput="_auto.date=Math.max(1,Math.min(31,+this.value||1))"><span>일 (그 달에 없는 날이면 말일)</span></div>';
+  h += '</div><div class="btns">' + (exists ? '<button class="btn red" onclick="delAuto(\'' + a.id + '\')">지우기</button>' : '<button class="btn" onclick="openAutos()">취소</button>') +
+    '<button class="btn pri" onclick="saveAuto()">저장</button></div>';
+  sheet(h);
+}
+function toggleAutoDay(d, exists) { var i = _auto.days.indexOf(d); if (i >= 0) _auto.days.splice(i, 1); else _auto.days.push(d); drawAuto(exists); }
+function saveAuto() {
+  var a = _auto; a.text = document.getElementById('a_text').value.trim(); a.time = document.getElementById('a_time').value;
+  if (!a.text) { toast('할 일을 넣어 주세요'); return; }
+  if (a.mode === 'week' && !a.days.length) { toast('요일을 고르세요'); return; }
+  S.autos = S.autos || [];
+  var i = S.autos.findIndex(function (x) { return x.id === a.id; });
+  if (i >= 0) S.autos[i] = a; else S.autos.push(a);
+  if (S.presets.routine.indexOf(a.text) < 0) S.presets.routine.push(a.text);
+  save(); applyAutos(); render(); openAutos();
+}
+function delAuto(id) {
+  if (!confirm('이 자동 반복을 지울까요? (이미 들어간 줄은 그대로 있어요)')) return;
+  S.autos = S.autos.filter(function (x) { return x.id !== id; }); save(); openAutos();
+}
+
+/* =========================================================
+   날씨 (Open-Meteo, 무료·가입 없음) — 오늘부터 7일, 30분마다 새로
+   위치: 처음에 한 번 위치 허락을 물음. 거절하면 설정에서 동네 이름으로
+   ========================================================= */
+var WX_KEY = 'sch_wx', _wx = null;
+try { _wx = JSON.parse(localStorage.getItem(WX_KEY)) || null; } catch (e) {}
+var WXC = { 0: ['☀️', '맑음'], 1: ['🌤️', '대체로 맑음'], 2: ['⛅', '구름 조금'], 3: ['☁️', '흐림'], 45: ['🌫️', '안개'], 48: ['🌫️', '안개'],
+  51: ['🌦️', '이슬비'], 53: ['🌦️', '이슬비'], 55: ['🌦️', '이슬비'], 56: ['🌧️', '어는 비'], 57: ['🌧️', '어는 비'],
+  61: ['🌧️', '비'], 63: ['🌧️', '비'], 65: ['🌧️', '큰비'], 66: ['🌧️', '어는 비'], 67: ['🌧️', '어는 비'],
+  71: ['🌨️', '눈'], 73: ['🌨️', '눈'], 75: ['❄️', '큰눈'], 77: ['🌨️', '싸락눈'], 80: ['🌦️', '소나기'], 81: ['🌧️', '소나기'], 82: ['⛈️', '센 소나기'],
+  85: ['🌨️', '눈보라'], 86: ['❄️', '눈보라'], 95: ['⛈️', '뇌우'], 96: ['⛈️', '뇌우'], 99: ['⛈️', '뇌우'] };
+function wxSave() { try { localStorage.setItem(WX_KEY, JSON.stringify(_wx)); } catch (e) {} }
+function wxLoad(force) {
+  _wx = _wx || {};
+  if (!_wx.lat) {
+    if (_wx.asked) return;
+    _wx.asked = true; wxSave();
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(function (p) {
+      _wx.lat = +p.coords.latitude.toFixed(2); _wx.lon = +p.coords.longitude.toFixed(2); _wx.place = '현재 위치'; wxSave(); wxLoad(true);
+    }, function () {}, { timeout: 10000, maximumAge: 864e5 });
+    return;
+  }
+  if (!force && _wx.data && Date.now() - _wx.at < 30 * 60e3) { renderWeather(); return; }
+  fetch('https://api.open-meteo.com/v1/forecast?latitude=' + _wx.lat + '&longitude=' + _wx.lon +
+    '&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=8')
+    .then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.daily) return;
+      var d = {}; j.daily.time.forEach(function (k, i) { d[k] = { c: j.daily.weather_code[i], hi: j.daily.temperature_2m_max[i], lo: j.daily.temperature_2m_min[i], p: j.daily.precipitation_probability_max[i] }; });
+      _wx.data = d; _wx.cur = j.current ? { t: j.current.temperature_2m, c: j.current.weather_code } : null; _wx.at = Date.now(); wxSave(); renderWeather();
+    }).catch(function () {});
+}
+// 하루 칸을 다시 그릴 때마다 날씨 줄도 다시 채움
+var _renderDays0 = renderDays;
+renderDays = function () { _renderDays0(); renderWeather(); };
+function hasUmbrella(k) { return (S.days[k] || []).some(function (it) { return it.kind === 'bring' && things(it).some(function (t) { return /우산/.test(t); }); }); }
+function renderWeather() {
+  if (!_wx || !_wx.data) return;
+  document.querySelectorAll('.wx[data-wx]').forEach(function (el) {
+    var k = el.dataset.wx, w = _wx.data[k]; if (!w) { el.innerHTML = ''; return; }
+    var c = WXC[w.c] || ['🌡️', ''], today = k === todayKey(), h = '';
+    if (today && _wx.cur) { var cc = WXC[_wx.cur.c] || c; h += cc[0] + ' ' + cc[1] + ' <b>' + Math.round(_wx.cur.t) + '°</b> · '; }
+    else h += c[0] + ' ' + c[1] + ' · ';
+    h += '최고 ' + Math.round(w.hi) + '° 최저 ' + Math.round(w.lo) + '°';
+    if (w.p != null && w.p >= 30) h += ' · 비 ' + w.p + '%';
+    if (w.p != null && w.p >= 50 && !hasUmbrella(k)) h += ' <button class="umb" onclick="addUmbrella(\'' + k + '\')">☂️ 우산 챙기기</button>';
+    el.innerHTML = h;
+  });
+}
+function addUmbrella(k) {
+  var list = S.days[k], b = list.find(function (it) { return it.kind === 'bring'; });
+  if (b) { b.things = things(b).concat(['우산']); b.text = b.things.join(' · '); }
+  else list.splice(placeIndex(list, ''), 0, { id: uid(), time: '', kind: 'bring', things: ['우산'], text: '우산' });
+  if (S.presets.bring.indexOf('우산') < 0) S.presets.bring.push('우산');
+  save(); renderDays(); toast('챙길 것에 우산을 넣었어요');
+}
+function openWxPlace() {
+  sheet('<h3>날씨 지역</h3><div class="hint">지금: ' + esc((_wx && _wx.place) || '정하지 않음') + '</div>' +
+    '<div class="addrow" style="padding:0 0 10px"><input type="text" id="wx_q" placeholder="동네·도시 이름 (예: 부천, 강남구)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();wxSearch()}"><button class="go" onclick="wxSearch()">찾기</button></div>' +
+    '<div id="wx_res"></div><div class="btns"><button class="btn" onclick="wxHere()">현재 위치 쓰기</button><button class="btn" onclick="closeSheet()">닫기</button></div>');
+}
+function wxSearch() {
+  var q = document.getElementById('wx_q').value.trim(); if (!q) return;
+  var box = document.getElementById('wx_res'); box.innerHTML = '<div class="hint">찾는 중…</div>';
+  fetch('https://geocoding-api.open-meteo.com/v1/search?count=8&language=ko&name=' + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (j) {
+    var rs = j.results || [];
+    box.innerHTML = rs.length ? rs.map(function (r, i) { return '<div class="arow" onclick="wxPick(' + r.latitude + ',' + r.longitude + ',this.dataset.n)" data-n="' + esc(r.name) + '"><span>' + esc(r.name) + '</span><span class="s">' + esc([r.admin1, r.country].filter(Boolean).join(', ')) + '</span></div>'; }).join('') : '<div class="hint">못 찾았어요. 다른 이름으로 해 보세요.</div>';
+  }).catch(function () { box.innerHTML = '<div class="hint">인터넷 연결을 확인해 주세요.</div>'; });
+}
+function wxPick(lat, lon, name) { _wx = _wx || {}; _wx.lat = +lat.toFixed(2); _wx.lon = +lon.toFixed(2); _wx.place = name; _wx.data = null; wxSave(); closeSheet(); wxLoad(true); toast('날씨 지역: ' + name); }
+function wxHere() {
+  if (!navigator.geolocation) { toast('위치를 쓸 수 없어요'); return; }
+  navigator.geolocation.getCurrentPosition(function (p) { wxPick(p.coords.latitude, p.coords.longitude, '현재 위치'); }, function () { toast('위치 허락이 꺼져 있어요'); });
+}
+
+/* =========================================================
    설정 · 백업
    ========================================================= */
 function openSettings() {
-  sheet('<h3>설정 · 백업</h3><div class="hint">일정은 이 아이폰 안에 저장돼요. 혹시 모르니 가끔 백업해 두세요.</div>' +
+  var lb = S.lastBackup ? new Date(S.lastBackup) : null;
+  sheet('<h3>설정 · 백업</h3><div class="hint">일정은 이 아이폰 안에만 저장돼요. <b>백업하기</b>를 누르면 공유 창이 열리는데, <b>"파일에 저장" → OneDrive나 iCloud Drive</b>를 고르세요.<br>마지막 백업: ' + (lb ? (lb.getMonth() + 1) + '월 ' + lb.getDate() + '일' : '없음') + '</div>' +
     '<div class="btns" style="flex-direction:column">' +
-    '<button class="btn" onclick="backup()">백업 파일로 내보내기</button>' +
+    '<button class="btn" onclick="openAutos()">🔁 자동 반복 관리</button>' +
+    '<button class="btn" onclick="openLog()">📒 완료 기록</button>' +
+    '<button class="btn" onclick="openWxPlace()">🌤️ 날씨 지역</button>' +
+    '<button class="btn pri" onclick="backup()">백업하기</button>' +
     '<button class="btn" onclick="document.getElementById(\'restoreFile\').click()">백업 파일에서 되살리기</button>' +
     '<button class="btn" onclick="openImport()">애플 메모 붙여 넣어 옮기기</button>' +
     '<button class="btn" onclick="closeSheet()">닫기</button></div>' +
     '<input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="restore(this)">');
 }
+/* 백업: 공유 창으로 파일 앱(OneDrive·iCloud Drive)에 저장. 공유가 안 되는 곳에서는 내려받기 */
 function backup() {
-  var blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }), a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = '일정 백업 ' + todayKey() + '.json'; document.body.appendChild(a); a.click(); a.remove();
+  var name = '일정 백업 ' + todayKey() + '.json', data = JSON.stringify(Object.assign({}, S, { lastBackup: undefined, backupSnooze: undefined }), null, 1);
+  var done = function () { S.lastBackup = Date.now(); S.backupSnooze = 0; save(); closeSheet(); render(); toast('백업했어요'); };
+  var file = null;
+  try { file = new File([data], name, { type: 'application/json' }); } catch (e) {}
+  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file], title: name }).then(done).catch(function (e) { if (e && e.name !== 'AbortError') download(); });
+    return;
+  }
+  download();
+  function download() {
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove(); done();
+  }
+}
+/* 일주일 넘게 백업을 안 했으면 홈에 알림 (나중에 → 하루 뒤 다시) */
+function renderBackup() {
+  var box = document.getElementById('backupBanner'); if (!box) return;
+  var has = S.events.length || Object.keys(S.days).some(function (k) { return S.days[k].length; }) || S.memos.some(function (m) { return (m.items && m.items.length) || m.text; });
+  var since = S.lastBackup ? Math.floor((Date.now() - S.lastBackup) / 864e5) : null;
+  var show = has && (since === null || since >= 7) && !(S.backupSnooze && Date.now() < S.backupSnooze);
+  box.innerHTML = show ? '<div class="carry-bn backup-bn"><span onclick="backup()">💾 ' + (since === null ? '아직 백업한 적이 없어요' : '백업한 지 ' + since + '일 됐어요') + '</span><b onclick="backup()">백업하기</b><button onclick="S.backupSnooze=Date.now()+864e5;save();renderBackup()">나중에</button></div>' : '';
 }
 function restore(inp) {
   var f = inp.files[0]; if (!f) return;
   var r = new FileReader();
   r.onload = function () {
-    try { var d = JSON.parse(r.result); if (!d.days) throw 0; if (!confirm('지금 일정을 백업 내용으로 바꿀까요?')) return; S = Object.assign(defaults(), d); save(); closeSheet(); render(); toast('되살렸어요'); }
+    try { var d = JSON.parse(r.result); if (!d.days) throw 0; if (!confirm('지금 일정을 백업 내용으로 바꿀까요?')) return; var lb = S.lastBackup; S = Object.assign(defaults(), d); S.lastBackup = lb; S.memos.forEach(function (m) { if (!m.tab) m.tab = guessTab(m.title); }); save(); closeSheet(); render(); toast('되살렸어요'); }
     catch (e) { toast('백업 파일이 아니에요'); }
   };
   r.readAsText(f);
@@ -1129,9 +1360,9 @@ function toast(msg, undo) {
 }
 
 /* 시작 */
-rollYearly(); cleanDays(); render(); goTab('home');
+rollYearly(); cleanDays(); render(); goTab('home'); wxLoad();
 // 자정이 지나거나 다시 열었을 때 날짜 갱신
-document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { rollYearly(); cleanDays(); render(); } });
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { rollYearly(); cleanDays(); render(); wxLoad(); } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 </script>
 </body>
