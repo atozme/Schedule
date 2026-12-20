@@ -647,7 +647,7 @@ function openSettings() {
     '<div class="btns" style="flex-direction:column">' +
     '<button class="btn" onclick="backup()">백업 파일로 내보내기</button>' +
     '<button class="btn" onclick="document.getElementById(\'restoreFile\').click()">백업 파일에서 되살리기</button>' +
-    '<button class="btn" onclick="openImport()">예전 메모 붙여 넣어 옮기기</button>' +
+    '<button class="btn" onclick="openImport()">애플 메모 붙여 넣어 옮기기</button>' +
     '<button class="btn" onclick="closeSheet()">닫기</button></div>' +
     '<input type="file" id="restoreFile" accept=".json,application/json" style="display:none" onchange="restore(this)">');
 }
@@ -664,28 +664,115 @@ function restore(inp) {
   };
   r.readAsText(f);
 }
-/* 메모 앱 내용 옮기기: '일20', '월 21' 같은 줄은 날짜, '19:00 운동' 은 시간+할 일, 나머지는 할 일 */
+/* =========================================================
+   애플 메모 통째로 옮기기
+   - '12월 23일 19:30 부천시향 …'  → 앞으로의 일정 (바로 아래 줄은 설명으로 붙임)
+   - '일20', '월 21'               → 그날의 하루 계획 시작
+       '19:00 운동'                 → 시간 + 할 일
+       '안경 지갑 에어팟 …'         → 챙길 것 (목록에 있는 물건이 대부분이면)
+       '각종 출첵', 'CJ Point'      → 반복 일정 (목록에 있는 것이면)
+   - 나머지 덩어리(빈 줄로 나뉜 묶음) → 고른 메모 칸으로
+   ========================================================= */
+var _imp = null;
 function openImport() {
-  sheet('<h3>예전 메모 옮기기</h3><div class="hint">메모 앱의 하루 계획 부분을 복사해서 붙여 넣으세요.<br>‘월 21’, ‘일20’ 같은 줄은 날짜로, ‘19:00 운동’은 시간과 할 일로 들어가요.</div>' +
-    '<textarea class="memo-text" id="imp" style="min-height:220px" placeholder="일20&#10;설거지&#10;19:00 운동&#10;…"></textarea>' +
-    '<div class="btns"><button class="btn" onclick="closeSheet()">취소</button><button class="btn pri" onclick="doImport()">옮기기</button></div>');
+  sheet('<h3>애플 메모 옮기기</h3><div class="hint">메모 앱에서 <b>전체 선택 → 복사</b>한 뒤 아래에 붙여 넣으세요.<br>일정, 하루 계획, 챙길 것, 반복 일정은 알아서 나누고, 나머지 묶음은 다음 화면에서 어느 메모 칸에 넣을지 고를 수 있어요.</div>' +
+    '<textarea class="memo-text" id="imp" style="min-height:260px" placeholder="여기에 붙여 넣기"></textarea>' +
+    '<div class="btns"><button class="btn" onclick="closeSheet()">취소</button><button class="btn pri" onclick="analyzeImport()">다음</button></div>');
+}
+function nearDate(day) {   // '21' → 오늘 기준 가장 가까운 그 날짜
+  var now = new Date(), best = null;
+  [-1, 0, 1].forEach(function (dm) {
+    var d = new Date(now.getFullYear(), now.getMonth() + dm, day);
+    if (d.getDate() !== day) return;
+    if (!best || Math.abs(d - now) < Math.abs(best - now)) best = d;
+  });
+  return key(best);
+}
+function futureDate(m, d) {  // '3월 5일' → 앞으로 올 그 날짜 (지났으면 내년)
+  var now = new Date(), dt = new Date(now.getFullYear(), m - 1, d);
+  if (dt < new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)) dt.setFullYear(dt.getFullYear() + 1);
+  return key(dt);
+}
+var RE_EVENT = /^(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*\(?[월화수목금토일](?:요일)?\)?)?\s*(\d{1,2}:\d{2})?\s*(.*)$/;
+var RE_DAY = /^([일월화수목금토])(?:요일)?\s*(\d{1,2})(?:일)?$/;
+var RE_TIME = /^(\d{1,2}):(\d{2})\s*(.*)$/;
+function isBringLine(l) {
+  var toks = l.split(/[\s,·]+/).filter(Boolean);
+  if (toks.length < 2) return false;
+  var known = toks.filter(function (t) { return S.presets.bring.indexOf(t) >= 0; }).length;
+  return known / toks.length >= 0.6 && toks.every(function (t) { return t.length <= 6; });
+}
+function analyzeImport() {
+  var raw = document.getElementById('imp').value.replace(/\r/g, '');
+  var lines = raw.split('\n').map(function (l) { return l.replace(/\u00a0/g, ' ').trim(); });
+  var R = { events: [], days: {}, blocks: [], newBring: [] }, mode = null, curDay = null, lastEv = null, block = [];
+  var title = (lines.find(function (l) { return l; }) || '');
+  var flush = function () { if (block.length) { R.blocks.push(block.join('\n')); block = []; } };
+  lines.forEach(function (l, idx) {
+    if (idx === lines.indexOf(title) && /^일정$/.test(title)) return;      // 메모 제목 '일정'은 건너뜀
+    if (!l) { if (mode === 'event') lastEv = null; if (mode === 'day') mode = null; flush(); return; }
+    var mE = l.match(RE_EVENT), mD = l.match(RE_DAY), mT = l.match(RE_TIME);
+    if (mD) { flush(); mode = 'day'; curDay = nearDate(+mD[2]); R.days[curDay] = R.days[curDay] || []; return; }
+    if (mode === 'day') {
+      if (mT) R.days[curDay].push({ time: pad(+mT[1]) + ':' + mT[2], text: mT[3] || '', kind: '' });
+      else if (isBringLine(l)) {
+        var th = l.split(/[\s,·]+/).filter(Boolean);
+        th.forEach(function (t) { if (S.presets.bring.indexOf(t) < 0 && R.newBring.indexOf(t) < 0) R.newBring.push(t); });
+        R.days[curDay].push({ time: '', text: th.join(' · '), things: th, kind: 'bring' });
+      }
+      else R.days[curDay].push({ time: '', text: l, kind: S.presets.routine.indexOf(l) >= 0 ? 'routine' : '' });
+      return;
+    }
+    if (mE && mE[4] !== undefined && (mE[3] || mE[4])) {
+      flush(); mode = 'event';
+      lastEv = { date: futureDate(+mE[1], +mE[2]), time: mE[3] ? pad(+mE[3].split(':')[0]) + ':' + mE[3].split(':')[1] : '', text: mE[4] || '' };
+      R.events.push(lastEv); return;
+    }
+    if (mode === 'event' && lastEv) { lastEv.text = (lastEv.text ? lastEv.text + ' · ' : '') + l; return; }   // 바로 아래 줄은 설명
+    mode = null; block.push(l);
+  });
+  flush();
+  _imp = R;
+  var nDay = Object.keys(R.days).length, nItems = Object.keys(R.days).reduce(function (a, k) { return a + R.days[k].length; }, 0);
+  var opts = S.memos.map(function (m, i) { return '<option value="' + i + '">' + esc(m.title) + '</option>'; }).join('') + '<option value="new">새 칸 만들기</option><option value="skip">옮기지 않음</option>';
+  var memoDefault = Math.max(0, S.memos.findIndex(function (m) { return m.type === 'text'; }));
+  var h = '<h3>이렇게 옮길게요</h3><div class="hint">📅 앞으로의 일정 ' + R.events.length + '개 · 하루 계획 ' + nDay + '일(' + nItems + '줄)' + (R.newBring.length ? '<br>챙길 것 목록에 새로 추가: ' + R.newBring.map(esc).join(', ') : '') + '</div>';
+  if (R.events.length) h += '<div class="stitle" style="font-size:12px;color:var(--sub);margin:10px 0 4px">앞으로의 일정</div>' + R.events.map(function (e) { var d = parse(e.date); return '<div style="font-size:14px;padding:3px 0">' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + (e.time || '') + ' ' + esc(e.text) + '</div>'; }).join('');
+  if (R.blocks.length) {
+    h += '<div class="stitle" style="font-size:12px;color:var(--sub);margin:14px 0 4px">나머지 묶음 ' + R.blocks.length + '개 · 넣을 칸을 고르세요</div>';
+    R.blocks.forEach(function (b, i) {
+      var guess = memoDefault, head = b.split('\n')[0].replace(/[:：]$/, '').trim();
+      S.memos.forEach(function (m, mi) { if (/볼|영화/.test(m.title) && /영화|보기/.test(b)) guess = mi; if (/작업/.test(m.title) && /시나리오|탈고|제작|만들/.test(b)) guess = mi; if (/살/.test(m.title) && /램프|글래스|신발|타이거/.test(b)) guess = mi; });
+      S.memos.forEach(function (m, mi) { if (m.title === head) guess = mi; });   // 제목 줄이 칸 이름과 같으면 그 칸으로
+      h += '<div style="border-top:1px solid var(--line);padding:8px 0"><div style="font-size:13.5px;color:var(--text);white-space:pre-wrap;max-height:84px;overflow:hidden">' + esc(b) + '</div>' +
+        '<select data-b="' + i + '" style="margin-top:6px;width:100%;padding:8px;border-radius:10px;border:none;background:var(--chip);font-size:15px">' + opts.replace('value="' + guess + '"', 'value="' + guess + '" selected') + '</select></div>';
+    });
+  }
+  h += '<div class="btns"><button class="btn" onclick="openImport()">다시 붙여 넣기</button><button class="btn pri" onclick="doImport()">옮기기</button></div>';
+  sheet(h);
 }
 function doImport() {
-  var lines = document.getElementById('imp').value.split('\n'), cur = null, n = 0, now = new Date();
-  lines.forEach(function (raw) {
-    var l = raw.trim(); if (!l) return;
-    var m = l.match(/^([일월화수목금토])\s*(\d{1,2})$/);
-    if (m) {
-      var d = new Date(now.getFullYear(), now.getMonth(), +m[2]);
-      if (+m[2] < now.getDate() - 15) d.setMonth(d.getMonth() + 1);      // 다음 달로 넘어간 날짜
-      cur = key(d); S.days[cur] = S.days[cur] || []; return;
-    }
-    if (!cur) { cur = todayKey(); S.days[cur] = S.days[cur] || []; }
-    var t = l.match(/^(\d{1,2}):(\d{2})\s+(.+)$/);
-    S.days[cur].push(t ? { id: uid(), time: pad(+t[1]) + ':' + t[2], text: t[3], kind: '' } : { id: uid(), time: '', text: l, kind: '' });
+  var R = _imp; if (!R) return;
+  var n = 0;
+  R.newBring.forEach(function (t) { S.presets.bring.push(t); });
+  R.events.forEach(function (e) { S.events.push({ id: uid(), date: e.date, time: e.time, text: e.text }); n++; });
+  Object.keys(R.days).forEach(function (k) {
+    S.days[k] = S.days[k] || [];
+    R.days[k].forEach(function (it) { S.days[k].push(Object.assign({ id: uid() }, it)); n++; });
+  });
+  var created = null;
+  document.querySelectorAll('select[data-b]').forEach(function (sel) {
+    var b = R.blocks[+sel.dataset.b], v = sel.value;
+    if (v === 'skip') return;
+    var m, ls = b.split('\n');
+    if (v !== 'new' && ls.length > 1 && ls[0].replace(/[:：]$/, '').trim() === S.memos[+v].title) b = ls.slice(1).join('\n');   // 칸 이름과 같은 제목 줄은 빼기
+    if (v === 'new') { if (!created) { created = { id: uid(), title: '옮겨 온 메모', type: 'text', text: '', items: [], open: true }; S.memos.push(created); } m = created; }
+    else m = S.memos[+v];
+    if (m.type === 'text') m.text = (m.text ? m.text + '\n\n' : '') + b;
+    else b.split('\n').forEach(function (l) { if (l.trim()) m.items.push({ id: uid(), text: l.trim() }); });
     n++;
   });
-  save(); closeSheet(); render(); toast(n + '줄을 옮겼어요');
+  _imp = null; save(); closeSheet(); render(); toast('옮겼어요 (' + n + '개)');
 }
 
 /* ── 시트 · 알림 ── */
