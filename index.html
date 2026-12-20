@@ -98,7 +98,9 @@ input, textarea { font: inherit; color: inherit; }
 .arow .s { margin-left: auto; font-size: 12.5px; color: var(--sub); white-space: nowrap; }
 .lrow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 16.5px; }
 .lrow:first-child { border-top: none; }
-.lrow small { color: var(--sub); width: 44px; flex-shrink: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.lrow .pt { color: var(--accent); width: 46px; flex-shrink: 0; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lrow .pt.none { color: var(--faint); font-weight: 400; text-align: center; padding-right: 8px; }
+.lrow .dt { display: block; color: var(--faint); font-size: 12.5px; margin-top: 1px; font-variant-numeric: tabular-nums; }
 .lrow .li { width: 22px; text-align: center; flex-shrink: 0; }
 .lrow .lt { flex: 1; word-break: keep-all; }
 .lrow .lx { color: var(--faint); font-size: 18px; padding: 0 6px; min-width: 30px; }
@@ -298,7 +300,24 @@ function goTab(t) {
   window.scrollTo(0, 0);
 }
 var _saveWarned = false;
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { if (!_saveWarned) { _saveWarned = true; toast('이 화면에서는 저장이 안 돼요'); } } }
+/* 하루 계획의 원래 순서를 기억해 둠 (끝내서 빠진 줄도 그 자리에) → 완료 기록을 계획 순서대로 보여 줌 */
+function trackOrder() {
+  S.order = S.order || {};
+  var logged = {};
+  Object.keys(S.log || {}).forEach(function (k) { logged[k] = {}; S.log[k].forEach(function (e) { if (e.iid) logged[k][e.iid] = 1; }); });
+  Object.keys(S.days).forEach(function (k) {
+    var cur = S.days[k].map(function (x) { return x.id; }), old = S.order[k] || [], res = cur.slice(), set = {}, prev = null;
+    cur.forEach(function (id) { set[id] = 1; });
+    old.forEach(function (id) {
+      if (set[id]) { prev = id; return; }
+      if (!(logged[k] && logged[k][id])) return;          // 끝낸 기록이 없는 줄(옮김·지움)은 잊음
+      var at = prev === null ? 0 : res.indexOf(prev) + 1; res.splice(at, 0, id); set[id] = 1; prev = id;
+    });
+    S.order[k] = res;
+  });
+  Object.keys(S.order).forEach(function (k) { if (!S.days[k] && !(S.log && S.log[k])) delete S.order[k]; });
+}
+function save() { trackOrder(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { if (!_saveWarned) { _saveWarned = true; toast('이 화면에서는 저장이 안 돼요'); } } }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function esc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function pad(n) { return String(n).padStart(2, '0'); }
@@ -402,7 +421,7 @@ function doneEventRow(k, rowId, btn) {
   var list = S.days[k], i = list.findIndex(function (x) { return x.id === rowId; }); if (i < 0) return;
   var it = list[i], e = evOf(it);
   if (firstTap(it)) return;
-  var lg = logDone(e ? e.text : '일정', 'event', k);
+  var lg = logDone(e ? e.text : '일정', 'event', k, it.id, e && e.time);
   btn.closest('.it').classList.add('gone');
   setTimeout(function () {
     list.splice(i, 1); (S.evGone[k] = S.evGone[k] || []).push(it.ev); save(); renderDays();
@@ -417,6 +436,7 @@ function evRowText(k, rowId) {
   if (unmark(it)) return;
   openEvent(it.ev);
 }
+function evRowId(e) { var l = e.date && S.days[e.date]; if (!l) return null; var r = l.find(function (it) { return it.kind === 'event' && it.ev === e.id; }); return r ? r.id : null; }
 function evOf(it) { return S.events.find(function (e) { return e.id === it.ev; }); }
 function pinOf(it) { return !it.time && it.kind !== 'bring' && it.kind !== 'buy' && S.pins ? S.pins[it.text] || '' : ''; }
 function pinOrder(k) {
@@ -573,7 +593,7 @@ function things(it) { return it.things || (it.text || '').split(' · ').filter(B
 function takeThing(k, id, n, btn) {
   var list = S.days[k], i = list.findIndex(function (x) { return x.id === id; }); if (i < 0) return;
   var it = list[i], arr = things(it).slice(), gone = arr.splice(n, 1)[0], before = JSON.parse(JSON.stringify(it));
-  var buy = it.kind === 'buy', lg = buy ? logDone('샀음: ' + gone + (it.store ? ' (' + it.store + ')' : ''), 'buy', k) : null, shopBefore = buy ? JSON.stringify(S.memos) : null;
+  var buy = it.kind === 'buy', lg = buy ? logDone('샀음: ' + gone + (it.store ? ' (' + it.store + ')' : ''), 'buy', k, it.id, it.time) : null, shopBefore = buy ? JSON.stringify(S.memos) : null;
   if (buy) S.memos.forEach(function (m) { if (m.tab === 'shop' && m.items) m.items = m.items.filter(function (x) { return x.text !== gone; }); });
   btn.classList.add('bye');
   setTimeout(function () {
@@ -595,7 +615,7 @@ function doneItem(k, id, btn) {
   if (i < 0) return;
   var it = list[i], li = btn.closest('.it');
   if (firstTap(it)) return;
-  var lg = logDone(itemLabel(it), it.kind || 'todo', k);
+  var lg = logDone(itemLabel(it), it.kind || 'todo', k, it.id, it.time);
   li.classList.add('gone');
   setTimeout(function () {
     list.splice(i, 1); save(); renderDays();
@@ -606,7 +626,7 @@ function doneEvent(id, btn) {
   var i = S.events.findIndex(function (e) { return e.id === id; }); if (i < 0) return;
   var e = S.events[i], li = btn.closest('.it');
   if (firstTap(e)) return;
-  var lg = logDone(e.text, 'event', e.date);
+  var lg = logDone(e.text, 'event', e.date, evRowId(e), e.time);
   li.classList.add('gone');
   setTimeout(function () {
     var old = JSON.parse(JSON.stringify(e));
@@ -1034,7 +1054,7 @@ function quickDelEvent(id, btn) {
   var row = btn.closest('.ev'); if (row) row.classList.add('gone');
   setTimeout(function () {
     var i = S.events.findIndex(function (e) { return e.id === id; }); if (i < 0) return;
-    var old = S.events[i], lg = logDone(old.text, 'event', old.date);
+    var old = S.events[i], lg = logDone(old.text, 'event', old.date, evRowId(old), old.time);
     S.events.splice(i, 1); save(); render();
     toast('“' + old.text.slice(0, 14) + '” 완료', function () { unlog(lg); S.events.splice(i, 0, old); save(); render(); });
   }, 180);
@@ -1125,8 +1145,9 @@ function doAddMemoSection() {
 /* =========================================================
    완료 기록: 끝내서 지운 일을 날짜별로 남김 (그냥 지우기는 안 남김)
    ========================================================= */
-function logDone(text, kind, day) {
+function logDone(text, kind, day, iid, pt) {
   var k = day || todayKey(), n = new Date(), e = { id: uid(), t: pad(n.getHours()) + ':' + pad(n.getMinutes()), text: text, kind: kind };
+  if (iid) e.iid = iid; if (pt) e.pt = pt;
   S.log = S.log || {}; (S.log[k] = S.log[k] || []).push(e);
   return { k: k, id: e.id };
 }
@@ -1141,16 +1162,28 @@ function renderLog() {
   var box = document.getElementById('logView'), keys = Object.keys(S.log || {}).sort().reverse();
   var total = keys.reduce(function (a, k) { return a + S.log[k].length; }, 0);
   var ico = { todo: '✔︎', routine: '🔁', bring: '🎒', buy: '🛒', event: '📅', memo: '📝' };
-  var h = '<div class="hint" style="margin:4px 2px 10px">끝낸 일이 <b>원래 날짜</b>별로 남아요 (시간은 끝낸 시각). 모두 ' + total + '개 · × 를 두 번 누르면 지워져요.</div>';
+  var h = '<div class="hint" style="margin:4px 2px 10px">끝낸 일이 <b>원래 날짜·계획 순서</b>대로 남아요. 앞은 계획 시간, ✓ 는 끝낸 시각. 모두 ' + total + '개 · × 를 두 번 누르면 지워져요.</div>';
   if (!keys.length) h += '<div class="fold" style="padding:18px 16px;color:var(--sub)">아직 기록이 없어요.</div>';
   keys.forEach(function (k) {
     var d = parse(k), dd = diffDays(k);
     h += '<section class="fold"><div class="fold-h" style="cursor:default">' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + DOW[d.getDay()] + ')' +
       (dd === 0 ? ' <span class="dl today" style="font-size:13px">오늘</span>' : dd === -1 ? ' <span class="cnt">어제</span>' : dd > 0 ? ' <span class="cnt">' + dd + '일 뒤 일정</span>' : '') +
       ' <span class="cnt">' + S.log[k].length + '개</span><button class="logclr" onclick="clearLogDay(\'' + k + '\')">이날 지우기</button></div><div class="fold-b">';
-    S.log[k].forEach(function (e) {
+    var ord = (S.order || {})[k] || [], pos = function (e) { var i = e.iid ? ord.indexOf(e.iid) : -1; return i; };
+    var list = S.log[k].map(function (e, n) { return { e: e, n: n }; }).sort(function (a, b) {
+      var pa = pos(a.e), pb = pos(b.e);
+      if (pa >= 0 && pb >= 0 && pa !== pb) return pa - pb;
+      if ((pa >= 0) !== (pb >= 0)) {   // 한쪽만 순서를 알면: 원래 시간끼리 비교, 없으면 계획 쪽 먼저
+        if (a.e.pt && b.e.pt) return a.e.pt < b.e.pt ? -1 : 1;
+        return pa >= 0 ? -1 : 1;
+      }
+      var ta = a.e.pt || '', tb = b.e.pt || '';
+      if (ta && tb && ta !== tb) return ta < tb ? -1 : 1;
+      return a.n - b.n;
+    }).map(function (o) { return o.e; });
+    list.forEach(function (e) {
       var armed = _logArm === e.id;
-      h += '<div class="lrow' + (armed ? ' armed' : '') + '"><small>' + e.t + '</small><span class="li">' + (ico[e.kind] || '✔︎') + '</span><span class="lt">' + esc(e.text) + '</span>' +
+      h += '<div class="lrow' + (armed ? ' armed' : '') + '"><span class="pt' + (e.pt ? '' : ' none') + '">' + (e.pt || '–') + '</span><span class="li">' + (ico[e.kind] || '✔︎') + '</span><span class="lt">' + esc(e.text) + '<small class="dt">✓ ' + e.t + '</small></span>' +
         '<button class="lx" onclick="delLog(\'' + k + '\',\'' + e.id + '\')">' + (armed ? '지우기' : '×') + '</button></div>';
     });
     h += '</div></section>';
@@ -1577,7 +1610,7 @@ function toast(msg, undo) {
 
 /* 시작 */
 if (S._sortOnce) { delete S._sortOnce; sortEvents(true); }
-rollYearly(); cleanDays(); render(); goTab('home'); wxLoad();
+rollYearly(); cleanDays(); save(); render(); goTab('home'); wxLoad();
 // 자정이 지나거나 다시 열었을 때 날짜 갱신
 document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { rollYearly(); cleanDays(); render(); wxLoad(); } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
