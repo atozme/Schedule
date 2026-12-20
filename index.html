@@ -26,7 +26,7 @@
 }
 html, body { background: var(--bg); color: var(--text); }
 body { font-family: -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif; font-size: 16px; line-height: 1.5; -webkit-font-smoothing: antialiased;
-       padding: calc(var(--safe-top) + 10px) 14px calc(var(--safe-bot) + 40px); }
+       padding: calc(var(--safe-top) + 10px) 14px calc(var(--safe-bot) + 90px); }
 button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 input, textarea { font: inherit; color: inherit; }
 
@@ -57,6 +57,17 @@ input, textarea { font: inherit; color: inherit; }
 .dday { flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--accent); background: var(--chip); border-radius: 10px; padding: 2px 8px; }
 .dday.soon { color: #fff; background: var(--red); }
 .dday.past { color: var(--faint); }
+.fold:not(.closed) .fold-h .near { display: none; }
+.fold-h .near { margin-left: auto; margin-right: -2px; }
+.fold-h .near + .arr { margin-left: 6px; }
+/* 아래 탭 */
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex; padding: 6px 4px calc(var(--safe-bot) + 4px);
+          background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--line); }
+.tabbar button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; color: var(--faint); padding: 2px 0; }
+.tabbar svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.tabbar button.on { color: var(--accent); font-weight: 600; }
+.single .fold-h { pointer-events: none; }
+.single .fold-h .arr { display: none; }
 
 /* 하루 */
 .day { background: var(--card); border-radius: 16px; margin-top: 14px; box-shadow: var(--shadow); padding: 4px 0 8px; }
@@ -134,7 +145,7 @@ input, textarea { font: inherit; color: inherit; }
 .field label { display: block; font-size: 12.5px; color: var(--sub); margin-bottom: 4px; }
 .field input[type=text], .field input[type=date], .field input[type=time] { width: 100%; background: var(--chip); border: none; border-radius: 10px; padding: 10px; font-size: 16px; outline: none; -webkit-appearance: none; min-height: 42px; }
 .toggle { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
-.toast { position: fixed; left: 50%; bottom: calc(var(--safe-bot) + 20px); transform: translateX(-50%) translateY(20px); background: #333; color: #fff; border-radius: 22px; padding: 10px 16px; font-size: 14px;
+.toast { position: fixed; left: 50%; bottom: calc(var(--safe-bot) + 76px); transform: translateX(-50%) translateY(20px); background: #333; color: #fff; border-radius: 22px; padding: 10px 16px; font-size: 14px;
          display: flex; gap: 14px; align-items: center; opacity: 0; pointer-events: none; transition: all .2s; z-index: 60; white-space: nowrap; }
 .toast.on { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
 .toast button { color: #8ab4ff; font-weight: 700; }
@@ -148,9 +159,10 @@ input, textarea { font: inherit; color: inherit; }
   <button class="gear" onclick="openSettings()" aria-label="설정">⚙︎</button>
 </div>
 
+<div id="homeView">
 <!-- 앞으로의 일정 (맨 위) -->
 <section class="fold" id="futureFold">
-  <button class="fold-h" onclick="toggleFold('futureFold')">📅 앞으로의 일정 <span class="cnt" id="futureCnt"></span><span class="arr">▾</span></button>
+  <button class="fold-h" onclick="toggleFold('futureFold')">📅 앞으로의 일정 <span class="cnt" id="futureCnt"></span><span id="futureNear"></span><span class="arr">▾</span></button>
   <div class="fold-b">
     <div id="futureList"></div>
     <div class="quick" style="padding:10px 0 0"><button class="qbtn" onclick="openEvent()">+ 일정 추가</button></div>
@@ -161,9 +173,21 @@ input, textarea { font: inherit; color: inherit; }
 <div id="days"></div>
 <button class="addday" onclick="openAddDay()">+ 날짜 추가</button>
 
-<!-- 메모 칸들 (맨 아래, 접었다 폈다) -->
-<div id="memos"></div>
-<button class="addday" style="margin-top:12px" onclick="addMemoSection()">+ 메모 칸 추가</button>
+</div>
+
+<!-- 작업 · 영화 · 쇼핑 · 메모 화면 (아래 탭으로 들어감) -->
+<div id="memoView" style="display:none">
+  <div id="memos"></div>
+  <button class="addday" id="addMemoBtn" style="margin-top:12px" onclick="addMemoSection()">+ 메모 칸 추가</button>
+</div>
+
+<nav class="tabbar" id="tabbar">
+  <button data-tab="home" onclick="goTab('home')"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>홈</span></button>
+  <button data-tab="work" onclick="goTab('work')"><svg viewBox="0 0 24 24"><path d="M14.5 4.5l5 5L9 20H4v-5z"/><path d="M12.5 6.5l5 5"/></svg><span>작업</span></button>
+  <button data-tab="movie" onclick="goTab('movie')"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M7 5l2 4M12 5l2 4M17 5l2 4"/></svg><span>영화</span></button>
+  <button data-tab="shop" onclick="goTab('shop')"><svg viewBox="0 0 24 24"><path d="M3 4h2.5l2.2 11h10.6L20.5 7H6.4"/><circle cx="9" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></svg><span>쇼핑</span></button>
+  <button data-tab="note" onclick="goTab('note')"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M8.5 12.5h7M8.5 16h7"/></svg><span>메모</span></button>
+</nav>
 
 <div class="dim" id="dim" onclick="closeSheet()"></div>
 <div class="sheet" id="sheet"><div class="grab"></div><div id="sheetBody"></div></div>
@@ -193,8 +217,30 @@ function defaults() {
   };
 }
 function load() {
-  try { var d = JSON.parse(localStorage.getItem(KEY)); if (d && d.days) return Object.assign(defaults(), d); } catch (e) {}
-  return defaults();
+  var d = null;
+  try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+  d = d && d.days ? Object.assign(defaults(), d) : defaults();
+  d.memos.forEach(function (m) { if (!m.tab) m.tab = guessTab(m.title); });
+  return d;
+}
+function guessTab(t) {
+  t = t || '';
+  if (/작업|일$/.test(t)) return 'work';
+  if (/영화|볼 /.test(t)) return 'movie';
+  if (/살|쇼핑|장보기|구매/.test(t)) return 'shop';
+  return 'note';
+}
+var TABS = { home: '일정', work: '작업', movie: '영화', shop: '쇼핑', note: '메모' };
+var curTab = 'home';
+function goTab(t) {
+  curTab = t;
+  document.querySelectorAll('#tabbar button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === t); });
+  document.getElementById('homeView').style.display = t === 'home' ? '' : 'none';
+  document.getElementById('memoView').style.display = t === 'home' ? 'none' : '';
+  document.querySelector('.top h1').textContent = TABS[t];
+  document.getElementById('todayLbl').style.visibility = t === 'home' ? '' : 'hidden';
+  if (t !== 'home') renderMemos();
+  window.scrollTo(0, 0);
 }
 var _saveWarned = false;
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { if (!_saveWarned) { _saveWarned = true; toast('이 화면에서는 저장이 안 돼요'); } } }
@@ -242,6 +288,10 @@ function renderFuture() {
     return tx !== ty ? (tx < ty ? -1 : 1) : a.i - b.i;
   }).map(function (o) { return o.e; });
   document.getElementById('futureCnt').textContent = list.length ? list.length + '개' : '';
+  // 접어 두었을 때: 일주일 안에 다가온 일정이 있으면 빨간 D-day
+  var near = list.filter(function (e) { if (!e.date || e.done) return false; var x = diffDays(e.date); return x >= 0 && x <= 7; });
+  var nd = near.length ? diffDays(near[0].date) : null;
+  document.getElementById('futureNear').innerHTML = near.length ? '<span class="dday soon near">' + (nd === 0 ? '오늘' : 'D-' + nd) + (near.length > 1 ? ' 외 ' + (near.length - 1) : '') + '</span>' : '';
   var h = '';
   list.forEach(function (e) {
     var dd = e.date ? diffDays(e.date) : null;
@@ -655,10 +705,12 @@ function delEvent(id) {
    메모 칸 (맨 아래, 접었다 폈다)
    ========================================================= */
 function renderMemos() {
-  var h = '';
-  S.memos.forEach(function (m) {
+  var h = '', mine = S.memos.filter(function (m) { return m.tab === curTab; }), single = mine.length === 1;
+  document.getElementById('addMemoBtn').style.display = curTab === 'note' || !mine.length ? '' : 'none';
+  document.getElementById('addMemoBtn').textContent = mine.length ? '+ 메모 칸 추가' : '+ ' + TABS[curTab] + ' 칸 만들기';
+  mine.forEach(function (m) {
     var cnt = m.type === 'list' ? (m.items.length ? m.items.length + '개' : '') : (m.text ? '' : '');
-    h += '<section class="fold' + (m.open ? '' : ' closed') + '" id="m_' + m.id + '"><button class="fold-h" onclick="toggleMemo(\'' + m.id + '\')">' + esc(m.title) + ' <span class="cnt">' + cnt + '</span><span class="arr">▾</span></button><div class="fold-b">';
+    h += '<section class="fold' + (single ? ' single' : m.open ? '' : ' closed') + '" id="m_' + m.id + '"><button class="fold-h" onclick="toggleMemo(\'' + m.id + '\')">' + esc(m.title) + ' <span class="cnt">' + cnt + '</span><span class="arr">▾</span></button><div class="fold-b">';
     if (m.type === 'list') {
       h += '<ul class="memo-items items" data-memo="' + m.id + '">';
       m.items.forEach(function (it) {
@@ -668,7 +720,7 @@ function renderMemos() {
     } else {
       h += '<textarea class="memo-text" placeholder="자유롭게 적어 두세요" oninput="memoText(\'' + m.id + '\', this.value);grow(this)">' + esc(m.text || '') + '</textarea>';
     }
-    h += '<div class="sec-tools"><button onclick="renameMemo(\'' + m.id + '\')">이름 바꾸기</button><button onclick="moveMemo(\'' + m.id + '\',-1)">위로</button><button onclick="moveMemo(\'' + m.id + '\',1)">아래로</button><button onclick="delMemo(\'' + m.id + '\')">칸 지우기</button></div></div></section>';
+    h += '<div class="sec-tools"><button onclick="renameMemo(\'' + m.id + '\')">이름 바꾸기</button>' + (single ? '' : '<button onclick="moveMemo(\'' + m.id + '\',-1)">위로</button><button onclick="moveMemo(\'' + m.id + '\',1)">아래로</button>') + '<button onclick="delMemo(\'' + m.id + '\')">칸 지우기</button></div></div></section>';
   });
   document.getElementById('memos').innerHTML = h;
   growAll();
@@ -715,14 +767,14 @@ function delMemo(id) {
   toast('칸을 지웠어요', function () { S.memos.splice(i, 0, m); save(); renderMemos(); });
 }
 function addMemoSection() {
-  sheet('<h3>메모 칸 추가</h3><div class="field"><label>이름</label><input type="text" id="ms_title" placeholder="예: 살 것, 볼 책"></div>' +
+  sheet('<h3>메모 칸 추가</h3><div class="field"><label>이름</label><input type="text" id="ms_title" placeholder="예: 살 것, 볼 책" value="' + (curTab !== 'note' && curTab !== 'home' && !S.memos.some(function (m) { return m.tab === curTab; }) ? TABS[curTab] : '') + '"></div>' +
     '<label class="toggle"><input type="radio" name="mst" value="list" checked> 목록 (하나씩 지우는 방식)</label><label class="toggle"><input type="radio" name="mst" value="text"> 자유 메모 (글 그대로)</label>' +
     '<div class="btns"><button class="btn" onclick="closeSheet()">취소</button><button class="btn pri" onclick="doAddMemoSection()">추가</button></div>');
 }
 function doAddMemoSection() {
   var t = document.getElementById('ms_title').value.trim(); if (!t) return;
   var type = document.querySelector('input[name=mst]:checked').value;
-  S.memos.push({ id: uid(), title: t, type: type, items: [], text: '', open: true }); save(); closeSheet(); renderMemos();
+  S.memos.push({ id: uid(), title: t, type: type, items: [], text: '', open: true, tab: curTab === 'home' ? 'note' : curTab }); save(); closeSheet(); renderMemos();
 }
 function bindMemoDrag() {
   document.querySelectorAll('.handle[data-mdrag]').forEach(function (hd) {
@@ -954,7 +1006,7 @@ function toast(msg, undo) {
 }
 
 /* 시작 */
-rollYearly(); cleanDays(); render();
+rollYearly(); cleanDays(); render(); goTab('home');
 // 자정이 지나거나 다시 열었을 때 날짜 갱신
 document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { rollYearly(); cleanDays(); render(); } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
