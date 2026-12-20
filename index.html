@@ -56,6 +56,7 @@ input, textarea { font: inherit; color: inherit; }
 .ev-t small { color: var(--sub); }
 .dday { flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--accent); background: var(--chip); border-radius: 10px; padding: 2px 8px; }
 .dday.soon { color: #fff; background: var(--red); }
+.dday.past { color: var(--faint); }
 
 /* 하루 */
 .day { background: var(--card); border-radius: 16px; margin-top: 14px; box-shadow: var(--shadow); padding: 4px 0 8px; }
@@ -203,9 +204,7 @@ function diffDays(k) { var t = parse(todayKey()); return Math.round((parse(k) - 
 
 /* 지난 일정 중 하루 계획에도 없는 것은 정리 */
 function rollYearly() {
-  var t = todayKey(), before = S.events.length;
-  S.events = S.events.filter(function (e) { return e.date >= t || S.days[e.date]; });
-  if (before !== S.events.length) save();
+  // 앞으로의 일정은 앱이 알아서 지우지 않음 (직접 ○ 로 지움)
 }
 /* 지난 날 중 비어 있는 날은 지움 */
 function cleanDays() {
@@ -213,7 +212,7 @@ function cleanDays() {
   Object.keys(S.days).forEach(function (k) { if (k < t && !S.days[k].length && !eventsOn(k).length) { delete S.days[k]; ch = true; } });
   if (ch) save();
 }
-function eventsOn(k) { return S.events.filter(function (e) { return e.date === k; }); }
+function eventsOn(k) { return []; }
 
 /* =========================================================
    그리기
@@ -229,14 +228,21 @@ function render() {
 function renderFuture() {
   var fold = document.getElementById('futureFold');
   fold.classList.toggle('closed', !S.futureOpen);
-  var list = S.events.filter(function (e) { return !S.days[e.date]; }).sort(function (a, b) { return (a.date + (a.time || '')) < (b.date + (b.time || '')) ? -1 : 1; });
+  var list = S.events.slice();   // 넣은 순서 그대로 전부 보여 줌
   document.getElementById('futureCnt').textContent = list.length ? list.length + '개' : '';
   var h = '';
   list.forEach(function (e) {
-    var d = parse(e.date), dd = diffDays(e.date);
+    var dd = e.date ? diffDays(e.date) : null;
+    var badge = dd === null ? '' : '<span class="dday' + (dd >= 0 && dd <= 3 ? ' soon' : '') + (dd < 0 ? ' past' : '') + '">' + (dd === 0 ? '오늘' : dd > 0 ? 'D-' + dd : '지남') + '</span>';
+    if (e.raw || !e.date) {   // 붙여 넣은 줄은 적힌 그대로
+      h += '<div class="ev" onclick="openEvent(\'' + e.id + '\')"><button class="chk" aria-label="지우기" onclick="event.stopPropagation();quickDelEvent(\'' + e.id + '\', this)"></button>' +
+        '<div class="ev-t">' + esc(e.text) + '</div>' + badge + '</div>';
+      return;
+    }
+    var d = parse(e.date);
     h += '<div class="ev" onclick="openEvent(\'' + e.id + '\')"><button class="chk" aria-label="지우기" onclick="event.stopPropagation();quickDelEvent(\'' + e.id + '\', this)"></button><div class="ev-d"><b>' + (d.getMonth() + 1) + '/' + d.getDate() + ' (' + DOW[d.getDay()] + ')</b>' + (e.time || '') + '</div>' +
       '<div class="ev-t">' + esc(e.text) + (d.getFullYear() !== new Date().getFullYear() ? ' <small>' + d.getFullYear() + '</small>' : '') + '</div>' +
-      '<span class="dday' + (dd <= 3 ? ' soon' : '') + '">' + (dd === 0 ? '오늘' : 'D-' + dd) + '</span></div>';
+      badge + '</div>';
   });
   document.getElementById('futureList').innerHTML = h || '<div class="empty-day" style="padding:4px 0">앞으로의 일정이 없어요.</div>';
 }
@@ -575,7 +581,14 @@ function applyPresets(type, k) {
    ========================================================= */
 function openEvent(id) {
   var e = id ? S.events.find(function (x) { return x.id === id; }) : { date: key(new Date(Date.now() + 7 * 864e5)), time: '', text: '' };
-  sheet('<h3>' + (id ? '일정 고치기' : '앞으로의 일정 추가') + '</h3><div class="hint">그날의 계획 칸을 만들면 그 칸으로 내려가요.</div>' +
+  if (e.raw) {
+    sheet('<h3>일정 고치기</h3>' +
+      '<div class="field"><label>내용 (적힌 그대로 보여요)</label><input type="text" id="v_text" value="' + esc(e.text) + '"></div>' +
+      '<div class="field"><label>D-day 날짜 (없어도 돼요)</label><input type="date" id="v_date" value="' + (e.date || '') + '"></div>' +
+      '<div class="btns"><button class="btn red" onclick="delEvent(\'' + id + '\')">지우기</button><button class="btn" onclick="moveEvent(\'' + id + '\',-1)">위로</button><button class="btn" onclick="moveEvent(\'' + id + '\',1)">아래로</button><button class="btn pri" onclick="saveEvent(\'' + id + '\')">저장</button></div>');
+    return;
+  }
+  sheet('<h3>' + (id ? '일정 고치기' : '앞으로의 일정 추가') + '</h3>' +
     '<div class="field"><label>날짜</label><input type="date" id="v_date" value="' + e.date + '"></div>' +
     '<div class="field"><label>시간 (없어도 돼요)</label><input type="time" id="v_time" value="' + (e.time || '') + '"></div>' +
     '<div class="field"><label>내용</label><input type="text" id="v_text" value="' + esc(e.text) + '" placeholder="예: 부천필 344회 정기연주회"></div>' +
@@ -583,11 +596,24 @@ function openEvent(id) {
     '<button class="btn pri" onclick="saveEvent(\'' + (id || '') + '\')">저장</button></div>');
   if (!id) setTimeout(function () { document.getElementById('v_text').focus(); }, 300);
 }
+function moveEvent(id, dlt) {
+  var i = S.events.findIndex(function (e) { return e.id === id; }), j = i + dlt;
+  if (i < 0 || j < 0 || j >= S.events.length) return;
+  var t = S.events[i]; S.events[i] = S.events[j]; S.events[j] = t; save(); render();
+}
 function saveEvent(id) {
+  var e0 = id ? S.events.find(function (v) { return v.id === id; }) : null;
+  if (e0 && e0.raw) {
+    var rx = document.getElementById('v_text').value.trim(); if (!rx) return;
+    e0.text = rx; e0.date = document.getElementById('v_date').value || ''; save(); closeSheet(); render(); return;
+  }
   var d = document.getElementById('v_date').value, t = document.getElementById('v_time').value, x = document.getElementById('v_text').value.trim();
   if (!d || !x) { toast('날짜와 내용을 넣어 주세요'); return; }
-  if (id) { var e = S.events.find(function (v) { return v.id === id; }); Object.assign(e, { date: d, time: t, text: x }); }
-  else S.events.push({ id: uid(), date: d, time: t, text: x });
+  if (id) { Object.assign(e0, { date: d, time: t, text: x }); }
+  else {   // 새 일정은 날짜가 더 늦은 첫 일정 앞에 끼움 (나머지 순서는 그대로)
+    var at = S.events.findIndex(function (v) { return v.date && v.date > d; });
+    S.events.splice(at < 0 ? S.events.length : at, 0, { id: uid(), date: d, time: t, text: x });
+  }
   save(); closeSheet(); render();
 }
 // 목록에서 ○ 를 눌러 바로 지우기 (4초 안에 되돌리기 가능)
@@ -738,7 +764,42 @@ var _imp = null;
 function openImport() {
   sheet('<h3>애플 메모 옮기기</h3><div class="hint">메모 앱에서 <b>전체 선택 → 복사</b>한 뒤 아래에 붙여 넣으세요.<br>일정, 하루 계획, 챙길 것, 반복 일정은 알아서 나누고, 나머지 묶음은 다음 화면에서 어느 메모 칸에 넣을지 고를 수 있어요.</div>' +
     '<textarea class="memo-text" id="imp" style="min-height:260px" placeholder="여기에 붙여 넣기"></textarea>' +
-    '<div class="btns"><button class="btn" onclick="closeSheet()">취소</button><button class="btn pri" onclick="analyzeImport()">다음</button></div>');
+    '<label style="font-size:13px;color:var(--sub);display:flex;gap:6px;align-items:center;margin:8px 0 0"><input type="checkbox" id="imp_replace"> 지금 있는 앞으로의 일정은 지우고 바꾸기</label>' +
+    '<div class="btns" style="flex-direction:column"><button class="btn pri" onclick="importRaw()">앞으로의 일정에 그대로 넣기</button><button class="btn" onclick="analyzeImport()">알아서 나눠 넣기 (하루 계획·메모 포함)</button><button class="btn" onclick="closeSheet()">취소</button></div>');
+}
+/* 앞으로의 일정에 그대로: 빈 줄 빼고 한 줄 = 일정 하나, 붙여 넣은 순서·글자 그대로.
+   날짜는 D-day 표시용으로만 읽음 (연도가 없으면 위에서부터 달이 줄어들 때 다음 해로 봄) */
+function cleanLines(raw) {
+  raw = raw.replace(/[\u200b\u200c\u200d\ufeff\ufffc]/g, '');
+  return raw.split(/\r\n|\r|\n|\u2028|\u2029|\u0085/).map(function (l) {
+    return l.replace(/[\u00a0\u2007\u202f\u3000\t]/g, ' ').replace(/^\s*(?:[-*+•◦▪▫‣⁃●○◯■□☐☑☒✓✔︎⬜️✅]\s*|\[[ xX]?\]\s*|-\s*\[[ xX]?\]\s*)+/, '').trim();
+  });
+}
+function importRaw() {
+  var lines = cleanLines(document.getElementById('imp').value).filter(Boolean);
+  if (!lines.length) { toast('붙여 넣은 내용이 없어요'); return; }
+  var now = new Date(), year = null, lastMo = 0, ctxMo = 0, out = [];
+  lines.forEach(function (l) {
+    var date = '', m;
+    if ((m = l.match(/^(\d{4})\s*년?$/))) { year = +m[1]; lastMo = 0; }
+    else if ((m = l.match(/^(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월$/))) { if (m[1]) year = +m[1]; ctxMo = +m[2]; }
+    var mo = 0, d = 0, y = null;
+    if ((m = l.match(/^(?:(\d{4})\s*[년.\/-]\s*)?(\d{1,2})\s*(?:월\s*(\d{1,2})\s*일?|[.\/](\d{1,2})(?![\d:]))/))) { y = m[1] ? +m[1] : null; mo = +m[2]; d = +(m[3] || m[4]); }
+    else if (ctxMo && (m = l.match(/^(\d{1,2})\s*일?(?:\s|\(|$)/))) { mo = ctxMo; d = +m[1]; }
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      if (y) year = y;
+      else if (year === null) {   // 첫 날짜: 한 달 넘게 지난 날이면 내년으로
+        year = now.getFullYear();
+        if (new Date(year, mo - 1, d) < new Date(now.getFullYear(), now.getMonth(), now.getDate() - 31)) year++;
+      } else if (mo < lastMo) year++;
+      lastMo = mo; ctxMo = mo;
+      date = year + '-' + pad(mo) + '-' + pad(d);
+    }
+    out.push({ id: uid(), raw: true, text: l, date: date });
+  });
+  if (document.getElementById('imp_replace').checked) S.events = [];
+  S.events = S.events.concat(out); S.futureOpen = true;
+  save(); closeSheet(); render(); toast('앞으로의 일정 ' + out.length + '개를 넣었어요');
 }
 function nearDate(day) {   // '21' → 오늘 기준 가장 가까운 그 날짜
   var now = new Date(), best = null;
@@ -779,8 +840,13 @@ function isBringLine(l) {
   return known / toks.length >= 0.6 && toks.every(function (t) { return t.length <= 6; });
 }
 function analyzeImport() {
-  var raw = document.getElementById('imp').value.replace(/\r/g, '');
-  var lines = raw.split('\n').map(function (l) { return l.replace(/\u00a0/g, ' ').trim(); });
+  // 애플 메모는 줄바꿈을 특수 문자(U+2028)로 복사하기도 하고, 체크리스트·글머리표가 앞에 붙기도 해서 정리해 줌
+  var raw = document.getElementById('imp').value.replace(/[\u200b\u200c\u200d\ufeff\ufffc]/g, '');
+  var lines = raw.split(/\r\n|\r|\n|\u2028|\u2029|\u0085/).map(function (l) {
+    return l.replace(/[\u00a0\u2007\u202f\u3000\t]/g, ' ')
+      .replace(/^\s*(?:[-*+•◦▪▫‣⁃●○◯■□☐☑☒✓✔︎⬜️✅]\s*|\[[ xX]?\]\s*|-\s*\[[ xX]?\]\s*)+/, '')
+      .trim();
+  });
   var R = { events: [], days: {}, blocks: [], newBring: [] }, mode = null, curDay = null, lastEv = null, block = [];
   var title = (lines.find(function (l) { return l; }) || '');
   var flush = function () { if (block.length) { R.blocks.push(block.join('\n')); block = []; } };
