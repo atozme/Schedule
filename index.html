@@ -57,6 +57,13 @@ input, textarea { font: inherit; color: inherit; }
 .dday { flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--accent); background: var(--chip); border-radius: 10px; padding: 2px 8px; }
 .dday.soon { color: #fff; background: var(--red); }
 .dday.past { color: var(--faint); }
+.carry-bn { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 11px 14px; border-radius: 14px; background: #fff4e0; color: #8a5a00; font-size: 14.5px; font-weight: 600; text-align: left; }
+.carry-bn b { margin-left: auto; font-size: 13px; }
+@media (prefers-color-scheme: dark) { .carry-bn { background: #3a2c12; color: #f0c46a; } }
+.carry-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.carry-row input { width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0; }
+.carry-row small { color: var(--sub); margin-right: 4px; }
+.carry-row.isdone span { color: var(--sub); text-decoration: line-through; }
 .fold:not(.closed) .fold-h .near { display: none; }
 .fold-h .near { margin-left: auto; margin-right: -2px; }
 .fold-h .near + .arr { margin-left: 6px; }
@@ -92,8 +99,8 @@ input, textarea { font: inherit; color: inherit; }
 .tm.none { color: transparent; }
 .tx { flex: 1; font-size: 16px; word-break: keep-all; padding-top: 1px; min-height: 24px; }
 .tx .tag { font-size: 11px; border-radius: 6px; padding: 0 5px; margin-right: 4px; vertical-align: 1px; }
-.tag.bring { background: #e8f1ff; color: #2f6fde; } .tag.routine { background: #f3ecdc; color: #a07a2a; } .tag.event { background: #fbe9e8; color: #c94a45; }
-@media (prefers-color-scheme: dark) { .tag.bring { background: #1d2c44; color: #8ab4ff; } .tag.routine { background: #3a3020; color: #d9b36a; } .tag.event { background: #3d2222; color: #ff9a95; } }
+.tag.bring { background: #e8f1ff; color: #2f6fde; } .tag.buy { background: #e6f5ea; color: #2e8a4a; } .store { font-weight: 700; font-size: 15px; margin-right: 4px; vertical-align: 1px; } .tag.routine { background: #f3ecdc; color: #a07a2a; } .tag.event { background: #fbe9e8; color: #c94a45; }
+@media (prefers-color-scheme: dark) { .tag.buy { background: #1c3524; color: #7fd39a; } .tag.bring { background: #1d2c44; color: #8ab4ff; } .tag.routine { background: #3a3020; color: #d9b36a; } .tag.event { background: #3d2222; color: #ff9a95; } }
 .it.holding { background: var(--chip); transition: background .35s; }
 .thing { display: inline-block; font-size: 15px; background: var(--chip); border-radius: 14px; padding: 2px 11px; margin: 2px 4px 2px 0; transition: opacity .15s, transform .15s; }
 .thing:active { opacity: .5; }
@@ -169,6 +176,8 @@ input, textarea { font: inherit; color: inherit; }
   </div>
 </section>
 
+<!-- 지난 날 남은 일 -->
+<div id="carryBanner"></div>
 <!-- 날마다의 계획 -->
 <div id="days"></div>
 <button class="addday" onclick="openAddDay()">+ 날짜 추가</button>
@@ -272,7 +281,7 @@ function render() {
   var now = new Date();
   document.getElementById('todayLbl').textContent = (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' + DOW[now.getDay()] + '요일';
   if (!S.days[todayKey()]) S.days[todayKey()] = [];   // 오늘 칸은 항상 있음
-  renderFuture(); renderDays(); renderMemos();
+  renderFuture(); renderCarry(); renderDays(); renderMemos();
 }
 
 /* 앞으로의 일정: 화면에 하루 칸이 아직 없는 날짜의 일정 */
@@ -336,8 +345,9 @@ function renderDays() {
         var it = m.x;
         h += '<li class="it' + (it.done ? ' done' : '') + '" data-id="' + it.id + '"><button class="chk" onclick="doneItem(\'' + k + '\',\'' + it.id + '\', this)" aria-label="완료"></button>' +
           '<span class="tm' + (it.time ? '' : ' none') + '">' + (it.time || '--:--') + '</span>' +
-          (it.kind === 'bring'
-            ? '<span class="tx"><span class="tag bring" onclick="openItem(\'' + k + '\',\'' + it.id + '\')">챙길 것</span>' + things(it).map(function (t, n) {
+          (it.kind === 'bring' || it.kind === 'buy'
+            ? '<span class="tx"><span class="tag ' + it.kind + '" onclick="openItem(\'' + k + '\',\'' + it.id + '\')">' + (it.kind === 'buy' ? '살 것' : '챙길 것') + '</span>' +
+              (it.kind === 'buy' && it.store ? '<span class="store" onclick="openItem(\'' + k + '\',\'' + it.id + '\')">' + esc(it.store) + '</span>' : '') + things(it).map(function (t, n) {
                 return '<button class="thing" onclick="takeThing(\'' + k + '\',\'' + it.id + '\',' + n + ', this)">' + esc(t) + '</button>'; }).join('') + '</span>'
             : '<span class="tx" onclick="openItem(\'' + k + '\',\'' + it.id + '\')">' + (it.kind ? '<span class="tag ' + it.kind + '">' + ({ routine: '반복' })[it.kind] + '</span>' : '') + esc(it.text) + '</span>') +
           '<span class="handle" data-drag="' + it.id + '">≡</span></li>';
@@ -346,7 +356,7 @@ function renderDays() {
     h += '</ul>';
     h += '<div class="addrow"><input type="time" id="t_' + k + '"><input type="text" id="x_' + k + '" placeholder="할 일" enterkeyhint="done" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addItem(\'' + k + '\')}">' +
       '<button class="go" onclick="addItem(\'' + k + '\')">추가</button></div>' +
-      '<div class="quick"><button class="qbtn" onclick="openPresets(\'bring\',\'' + k + '\')">🎒 챙길 것</button><button class="qbtn" onclick="openPresets(\'routine\',\'' + k + '\')">🔁 반복 일정</button></div></section>';
+      '<div class="quick"><button class="qbtn" onclick="openPresets(\'bring\',\'' + k + '\')">🎒 챙길 것</button><button class="qbtn" onclick="openPresets(\'routine\',\'' + k + '\')">🔁 반복 일정</button><button class="qbtn" onclick="openBuy(\'' + k + '\')">🛒 살 것</button></div></section>';
   });
   document.getElementById('days').innerHTML = h;
   bindDrag();
@@ -369,10 +379,23 @@ function placeIndex(list, time) {
   for (var k = 0; k < list.length; k++) if (list[k].time) return k;
   return list.length;
 }
+/* 빠른 입력: '19시 운동', '7시반 기상', '오후 3시 미팅', '19:00 운동', '9시 20분 출발' → 시간과 내용으로 나눔 */
+function quickTime(text) {
+  var m = text.match(/^(?:(오전|오후|아침|낮|저녁|밤|새벽)\s*)?(\d{1,2})(?:\s*:\s*(\d{2})|\s*시(?:\s*(반)|\s*(\d{1,2})\s*분)?)\s*(?:에|부터)?\s+(.+)$/);
+  if (!m) return null;
+  var h = +m[2], mi = m[3] ? +m[3] : m[4] ? 30 : m[5] ? +m[5] : 0, ap = m[1];
+  if ((ap === '오후' || ap === '저녁' || ap === '밤') && h < 12) h += 12;
+  if ((ap === '낮' || !ap) && h >= 1 && h <= 6) h += 12;   // '3시 전화'처럼 오전/오후 없이 1~6시면 오후로 봄 (새벽은 '새벽 3시')
+  if ((ap === '오전' || ap === '새벽') && h === 12) h = 0;
+  if (h > 23 || mi > 59) return null;
+  return { time: pad(h) + ':' + pad(mi), text: m[6].trim() };
+}
 function addItem(k) {
   var t = document.getElementById('t_' + k), x = document.getElementById('x_' + k), text = x.value.trim();
   if (!text) { x.focus(); return; }
-  var list = S.days[k], it = { id: uid(), time: t.value || '', text: text, kind: '' };
+  var tv = t.value || '', q = tv ? null : quickTime(text);
+  if (q) { tv = q.time; text = q.text; }
+  var list = S.days[k], it = { id: uid(), time: tv, text: text, kind: '' };
   list.splice(placeIndex(list, it.time), 0, it);
   save(); renderDays();
   var nx = document.getElementById('x_' + k); if (nx) nx.focus();
@@ -424,30 +447,59 @@ function doneEvent(id, btn) {
     });
   }, 180);
 }
-var _eThings = null;
+var _eThings = null, _eMode = 'bring';
 function drawEThings() {
   var box = document.getElementById('e_things'); if (!box) return;
-  var rest = S.presets.bring.filter(function (t) { return _eThings.indexOf(t) < 0; });
+  var rest = _eMode === 'bring' ? S.presets.bring.filter(function (t) { return _eThings.indexOf(t) < 0; }) : [];
   box.innerHTML = '<div class="hint" style="margin:0 0 4px">넣은 것 (누르면 빠져요)</div>' +
     (_eThings.length ? _eThings.map(function (t, i) { return '<button class="thing" style="background:var(--accent);color:#fff" onclick="_eThings.splice(' + i + ',1);drawEThings()">' + esc(t) + '</button>'; }).join('') : '<span class="hint">없음</span>') +
     (rest.length ? '<div class="hint" style="margin:10px 0 4px">목록에서 더하기</div>' + rest.map(function (t) { return '<button class="thing" onclick="_eThings.push(this.textContent);drawEThings()">' + esc(t) + '</button>'; }).join('') : '');
 }
 function addEThing() {
   var inp = document.getElementById('e_new'), v = inp.value.trim(); if (!v) return;
-  v.split(/\s*[·,]\s*/).filter(Boolean).forEach(function (t) { if (_eThings.indexOf(t) < 0) _eThings.push(t); });
+  v.split(/\s*[·,，、]\s*/).filter(Boolean).forEach(function (t) { if (_eThings.indexOf(t) < 0) _eThings.push(t); });
   inp.value = ''; drawEThings(); inp.focus();
+}
+function thingEditor(buy) {
+  return '<div class="field" id="e_things"></div>' +
+    '<div class="addrow" style="padding:0 0 10px"><input type="text" id="e_new" placeholder="' + (buy ? '살 것 (쉼표로 여러 개: 통, 책, 공구)' : '직접 입력 (쉼표로 여러 개: 우산, 책)') + '" enterkeyhint="done" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addEThing()}"><button class="go" onclick="addEThing()">추가</button></div>' +
+    (buy ? '' : '<label style="font-size:13px;color:var(--sub);display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" id="e_keep" checked> 직접 넣은 것도 챙길 것 목록에 저장</label>');
+}
+function storeField(v) {
+  return '<div class="field"><label>가게 이름</label><input type="text" id="e_store" list="storeList" placeholder="예: 다이소, 이마트" value="' + esc(v || '') + '">' +
+    '<datalist id="storeList">' + (S.stores || []).map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist></div>';
+}
+function rememberStore(v) {
+  if (!v) return;
+  S.stores = (S.stores || []).filter(function (x) { return x !== v; }); S.stores.unshift(v); S.stores = S.stores.slice(0, 20);
+}
+/* 🛒 살 것: 가게 이름 + 물건 여러 개 (쉼표로 구분) */
+function openBuy(k) {
+  _eThings = []; _eMode = 'buy';
+  sheet('<h3>🛒 살 것</h3><div class="hint">물건은 하나씩 들어가요. 쉼표로 쓰면 따로따로 들어가요. 산 것은 눌러서 지우면 돼요.</div>' +
+    '<div class="field"><label>시간 (없어도 돼요)</label><input type="time" id="e_time"></div>' +
+    storeField('') + thingEditor(true) +
+    '<div class="btns"><button class="btn" onclick="closeSheet()">취소</button><button class="btn pri" onclick="applyBuy(\'' + k + '\')">넣기</button></div>');
+  drawEThings();
+  setTimeout(function () { var s = document.getElementById('e_store'); if (s) s.focus(); }, 300);
+}
+function applyBuy(k) {
+  var pend = document.getElementById('e_new'); if (pend && pend.value.trim()) addEThing();
+  if (!_eThings.length) { toast('살 것을 넣어 주세요'); return; }
+  var time = document.getElementById('e_time').value || '', store = document.getElementById('e_store').value.trim(), list = S.days[k];
+  rememberStore(store);
+  list.splice(placeIndex(list, time), 0, { id: uid(), time: time, kind: 'buy', store: store, things: _eThings.slice(), text: _eThings.join(' · ') });
+  save(); closeSheet(); renderDays();
 }
 function openItem(k, id) {
   var it = S.days[k].find(function (x) { return x.id === id; }); if (!it) return;
   if (unmark(it)) return;
-  var bring = it.kind === 'bring';
-  _eThings = bring ? things(it).slice() : null;
-  sheet('<h3>' + (bring ? '챙길 것 고치기' : '계획 고치기') + '</h3>' +
+  var bring = it.kind === 'bring' || it.kind === 'buy', buy = it.kind === 'buy';
+  _eThings = bring ? things(it).slice() : null; _eMode = it.kind;
+  sheet('<h3>' + (buy ? '살 것 고치기' : bring ? '챙길 것 고치기' : '계획 고치기') + '</h3>' +
     '<div class="field"><label>시간 (비워 두면 시간 없음)</label><input type="time" id="e_time" value="' + (it.time || '') + '"></div>' +
-    (bring ? '<div class="field" id="e_things"></div>' +
-      '<div class="addrow" style="padding:0 0 10px"><input type="text" id="e_new" placeholder="직접 입력 (예: 우산)" enterkeyhint="done" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addEThing()}"><button class="go" onclick="addEThing()">추가</button></div>' +
-      '<label style="font-size:13px;color:var(--sub);display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" id="e_keep" checked> 직접 넣은 것도 챙길 것 목록에 저장</label>'
-      : '<div class="field"><label>내용</label><input type="text" id="e_text" value="' + esc(it.text) + '"></div>') +
+    (buy ? storeField(it.store) : '') +
+    (bring ? thingEditor(buy) : '<div class="field"><label>내용</label><input type="text" id="e_text" value="' + esc(it.text) + '"></div>') +
     '<div class="field"><label>날짜 옮기기</label><input type="date" id="e_date" value="' + k + '"></div>' +
     '<div class="btns"><button class="btn red" onclick="delItem(\'' + k + '\',\'' + id + '\')">지우기</button><button class="btn" onclick="insertBelow(\'' + k + '\',\'' + id + '\')">아래에 넣기</button><button class="btn pri" onclick="saveItem(\'' + k + '\',\'' + id + '\')">저장</button></div>');;
   if (bring) drawEThings();
@@ -455,16 +507,18 @@ function openItem(k, id) {
 function saveItem(k, id) {
   var list = S.days[k], i = list.findIndex(function (x) { return x.id === id; }); if (i < 0) return;
   var it = list[i], nt = document.getElementById('e_time').value, nd = document.getElementById('e_date').value || k;
-  if (it.kind === 'bring') {
+  if (it.kind === 'bring' || it.kind === 'buy') {
     var pend = document.getElementById('e_new'); if (pend && pend.value.trim()) addEThing();   // 입력해 두고 '추가' 안 눌렀어도 넣기
     if (!_eThings.length) { delItem(k, id); return; }
-    if (document.getElementById('e_keep').checked) _eThings.forEach(function (t) { if (S.presets.bring.indexOf(t) < 0) S.presets.bring.push(t); });
+    var keep = document.getElementById('e_keep');
+    if (keep && keep.checked) _eThings.forEach(function (t) { if (S.presets.bring.indexOf(t) < 0) S.presets.bring.push(t); });
+    if (it.kind === 'buy') { it.store = document.getElementById('e_store').value.trim(); rememberStore(it.store); }
     var ntext = _eThings.join(' · ');
   } else var ntext = document.getElementById('e_text').value.trim();
   if (!ntext) return;
   var timeChanged = nt !== it.time;
   it.text = ntext; it.time = nt;
-  if (it.kind === 'bring') it.things = _eThings.slice();
+  if (it.kind === 'bring' || it.kind === 'buy') it.things = _eThings.slice();
   if (nd !== k) {
     list.splice(i, 1);
     S.days[nd] = S.days[nd] || [];
@@ -495,9 +549,65 @@ function doInsertBelow(k, id) {
 function dayMenu(k) {
   var d = parse(k);
   sheet('<h3>' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 (' + DOW[d.getDay()] + ')</h3>' +
-    '<div class="btns" style="flex-direction:column"><button class="btn" onclick="copyDay(\'' + k + '\')">다른 날로 복사</button>' +
+    '<div class="btns" style="flex-direction:column"><button class="btn" onclick="openCarry(\'' + k + '\')">남은 일 다른 날로 넘기기</button><button class="btn" onclick="copyDay(\'' + k + '\')">다른 날로 복사</button>' +
     '<button class="btn" onclick="sortDay(\'' + k + '\')">시간 순서로 정렬</button>' +
     '<button class="btn red" onclick="clearDay(\'' + k + '\')">이날 계획 모두 지우기</button><button class="btn" onclick="closeSheet()">닫기</button></div>');
+}
+/* =========================================================
+   남은 일 넘기기 — 골라서 다른 날로 옮기거나 지우기
+   k 를 주면 그날의 일, 안 주면 지난 날 전부
+   ========================================================= */
+var _carry = null;
+function pastKeys() { var t = todayKey(); return Object.keys(S.days).filter(function (k) { return k < t && S.days[k].length; }).sort(); }
+function renderCarry() {
+  var box = document.getElementById('carryBanner'); if (!box) return;
+  var n = 0; pastKeys().forEach(function (k) { n += S.days[k].filter(function (x) { return !x.done; }).length; });
+  box.innerHTML = n ? '<button class="carry-bn" onclick="openCarry()">⏳ 지난 날 남은 일 ' + n + '개<b>골라서 옮기기 ›</b></button>' : '';
+}
+function itemLabel(it) {
+  if (it.kind === 'bring') return '챙길 것: ' + things(it).join(', ');
+  if (it.kind === 'buy') return '살 것' + (it.store ? '(' + it.store + ')' : '') + ': ' + things(it).join(', ');
+  return it.text;
+}
+function openCarry(k) {
+  var keys = k ? [k] : pastKeys(), rows = [];
+  keys.forEach(function (dk) { S.days[dk].forEach(function (it) { rows.push({ k: dk, id: it.id, on: !it.done }); }); });
+  if (!rows.length) { toast('넘길 일이 없어요'); return; }
+  var target = k ? key(new Date(parse(k).getTime() + 864e5)) : todayKey();
+  if (k && k < todayKey()) target = todayKey();
+  _carry = { rows: rows, multi: keys.length > 1 || !k };
+  var h = '<h3>' + (k ? '남은 일 넘기기' : '지난 날 남은 일') + '</h3><div class="hint">옮길 것만 체크하세요. ✓ 해 둔 일은 체크가 빠져 있어요.</div>' +
+    '<div class="btns" style="margin:0 0 6px"><button class="btn" onclick="carryAll(true)">모두 선택</button><button class="btn" onclick="carryAll(false)">모두 해제</button></div><div id="carryList">';
+  rows.forEach(function (r, i) {
+    var it = S.days[r.k].find(function (x) { return x.id === r.id; }), d = parse(r.k);
+    h += '<label class="carry-row' + (it.done ? ' isdone' : '') + '"><input type="checkbox" data-c="' + i + '"' + (r.on ? ' checked' : '') + '><span>' +
+      (_carry.multi ? '<small>' + (d.getMonth() + 1) + '/' + d.getDate() + '</small>' : '') + (it.time ? '<small>' + it.time + '</small>' : '') + esc(itemLabel(it)) + '</span></label>';
+  });
+  h += '</div><div class="field" style="margin-top:12px"><label>옮길 날짜</label><input type="date" id="carryTo" value="' + target + '"></div>' +
+    '<label style="font-size:13px;color:var(--sub);display:flex;gap:6px;align-items:center;margin-bottom:6px"><input type="checkbox" id="carryKeepTime" checked> 시간도 그대로</label>' +
+    '<div class="btns"><button class="btn red" onclick="carryDo(false)">선택한 것 지우기</button><button class="btn pri" onclick="carryDo(true)">선택한 것 옮기기</button></div>';
+  sheet(h);
+}
+function carryAll(v) { document.querySelectorAll('#carryList input[data-c]').forEach(function (c) { c.checked = v; }); }
+function carryDo(move) {
+  var sel = [];
+  document.querySelectorAll('#carryList input[data-c]').forEach(function (c) { if (c.checked) sel.push(_carry.rows[+c.dataset.c]); });
+  if (!sel.length) { toast('먼저 고르세요'); return; }
+  var to = document.getElementById('carryTo').value, keepT = document.getElementById('carryKeepTime').checked;
+  if (move && !to) { toast('옮길 날짜를 고르세요'); return; }
+  var before = JSON.stringify(S.days);
+  sel.forEach(function (r) {
+    if (move && r.k === to) return;
+    var list = S.days[r.k], i = list.findIndex(function (x) { return x.id === r.id; }); if (i < 0) return;
+    var it = list.splice(i, 1)[0];
+    if (!move) return;
+    it.done = false; if (!keepT) it.time = '';
+    S.days[to] = S.days[to] || [];
+    S.days[to].splice(placeIndex(S.days[to], it.time), 0, it);
+  });
+  cleanDays(); save(); closeSheet(); render();
+  var d = parse(to || todayKey());
+  toast(move ? sel.length + '개를 ' + (d.getMonth() + 1) + '/' + d.getDate() + '로 옮겼어요' : sel.length + '개를 지웠어요', function () { S.days = JSON.parse(before); save(); render(); });
 }
 function sortDay(k) {
   // 시간 있는 줄끼리만 순서를 맞추고, 시간 없는 줄은 바로 앞 줄을 따라감
@@ -609,6 +719,7 @@ function drawPresets(type, k) {
     h += '<div class="row2"><input type="text" id="p_new" placeholder="새 항목" onkeydown="if(event.key===\'Enter\')addPreset(\'' + type + '\',\'' + k + '\')"><button class="btn pri" onclick="addPreset(\'' + type + '\',\'' + k + '\')">추가</button></div>' +
       '<div class="btns"><button class="btn" onclick="_pickEdit=false;drawPresets(\'' + type + '\',\'' + k + '\')">완료</button></div>';
   } else {
+    if (type === 'bring') h += '<div class="addrow" style="padding:4px 0 10px"><input type="text" id="p_direct" placeholder="직접 입력 (쉼표로 여러 개: 통, 책, 공구)" enterkeyhint="done" onkeydown="if(event.key===\'Enter\'){event.preventDefault();directPick(\'' + k + '\')}"><button class="go" onclick="directPick(\'' + k + '\')">추가</button></div>';
     h += '<div class="field"><label>시간 (없어도 돼요)</label><input type="time" id="p_time"></div>' +
       '<div class="btns"><button class="btn" onclick="_pickEdit=true;drawPresets(\'' + type + '\',\'' + k + '\')">목록 편집</button>' +
       (type === 'bring' ? '<button class="btn" onclick="_pickSel=S.presets.bring.slice();drawPresets(\'bring\',\'' + k + '\')">전부</button>' : '') +
@@ -623,9 +734,21 @@ function togglePick(type, i, k) {
   drawPresets(type, k);
   if (tv) document.getElementById('p_time').value = tv;
 }
+// 직접 쓴 것은 목록에도 넣고 바로 골라 둠
+function directPick(k) {
+  var inp = document.getElementById('p_direct'), v = inp.value.trim(); if (!v) return;
+  var tv = document.getElementById('p_time').value;
+  v.split(/\s*[·,，、]\s*/).filter(Boolean).forEach(function (t) {
+    if (S.presets.bring.indexOf(t) < 0) S.presets.bring.push(t);
+    if (_pickSel.indexOf(t) < 0) _pickSel.push(t);
+  });
+  save(); drawPresets('bring', k);
+  if (tv) document.getElementById('p_time').value = tv;
+  document.getElementById('p_direct').focus();
+}
 function addPreset(type, k) {
   var v = document.getElementById('p_new').value.trim(); if (!v) return;
-  if (S.presets[type].indexOf(v) < 0) S.presets[type].push(v);
+  v.split(type === 'bring' ? /\s*[·,，、]\s*/ : /\n/).filter(Boolean).forEach(function (x) { if (S.presets[type].indexOf(x) < 0) S.presets[type].push(x); });
   save(); drawPresets(type, k); document.getElementById('p_new').focus();
 }
 function delPreset(type, i, k) { S.presets[type].splice(i, 1); save(); drawPresets(type, k); }
