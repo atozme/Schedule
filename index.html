@@ -72,6 +72,11 @@ input, textarea { font: inherit; color: inherit; }
 .it.gone { opacity: 0; transform: translateX(40px); }
 .chk { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--faint); flex-shrink: 0; margin-top: 2px; }
 .chk:active { background: var(--chip); }
+/* 한 번 누르면 ✓ 표시만, 한 번 더 누르면 지움 */
+.done > .chk { background: var(--accent); border-color: var(--accent); position: relative; }
+.done > .chk::after { content: '✓'; position: absolute; inset: 0; color: #fff; font-size: 13px; font-weight: 700; line-height: 18px; text-align: center; }
+.done .tx, .done .ev-t, .done .ev-d, .done .tm:not(.none) { text-decoration: line-through; color: var(--sub); }
+.done .thing, .done .tag { opacity: .55; }
 .tm { width: 50px; flex-shrink: 0; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--accent); padding-top: 1px; font-weight: 600; }
 .tm.none { color: transparent; }
 .tx { flex: 1; font-size: 16px; word-break: keep-all; padding-top: 1px; min-height: 24px; }
@@ -228,19 +233,26 @@ function render() {
 function renderFuture() {
   var fold = document.getElementById('futureFold');
   fold.classList.toggle('closed', !S.futureOpen);
-  var list = S.events.slice();   // 넣은 순서 그대로 전부 보여 줌
+  // D-day 가까운 순 (날짜 → 시간). 날짜 없는 줄은 맨 아래에 넣은 순서대로
+  var list = S.events.map(function (e, i) { return { e: e, i: i }; }).sort(function (a, b) {
+    var x = a.e.date, y = b.e.date;
+    if (!x || !y) return x ? -1 : y ? 1 : a.i - b.i;
+    if (x !== y) return x < y ? -1 : 1;
+    var tx = a.e.time || '99', ty = b.e.time || '99';
+    return tx !== ty ? (tx < ty ? -1 : 1) : a.i - b.i;
+  }).map(function (o) { return o.e; });
   document.getElementById('futureCnt').textContent = list.length ? list.length + '개' : '';
   var h = '';
   list.forEach(function (e) {
     var dd = e.date ? diffDays(e.date) : null;
     var badge = dd === null ? '' : '<span class="dday' + (dd >= 0 && dd <= 3 ? ' soon' : '') + (dd < 0 ? ' past' : '') + '">' + (dd === 0 ? '오늘' : dd > 0 ? 'D-' + dd : '지남') + '</span>';
     if (e.raw || !e.date) {   // 붙여 넣은 줄은 적힌 그대로
-      h += '<div class="ev" onclick="openEvent(\'' + e.id + '\')"><button class="chk" aria-label="지우기" onclick="event.stopPropagation();quickDelEvent(\'' + e.id + '\', this)"></button>' +
+      h += '<div class="ev' + (e.done ? ' done' : '') + '" onclick="openEvent(\'' + e.id + '\')"><button class="chk" aria-label="지우기" onclick="event.stopPropagation();quickDelEvent(\'' + e.id + '\', this)"></button>' +
         '<div class="ev-t">' + esc(e.text) + '</div>' + badge + '</div>';
       return;
     }
     var d = parse(e.date);
-    h += '<div class="ev" onclick="openEvent(\'' + e.id + '\')"><button class="chk" aria-label="지우기" onclick="event.stopPropagation();quickDelEvent(\'' + e.id + '\', this)"></button><div class="ev-d"><b>' + (d.getMonth() + 1) + '/' + d.getDate() + ' (' + DOW[d.getDay()] + ')</b>' + (e.time || '') + '</div>' +
+    h += '<div class="ev' + (e.done ? ' done' : '') + '" onclick="openEvent(\'' + e.id + '\')"><button class="chk" aria-label="지우기" onclick="event.stopPropagation();quickDelEvent(\'' + e.id + '\', this)"></button><div class="ev-d"><b>' + (d.getMonth() + 1) + '/' + d.getDate() + ' (' + DOW[d.getDay()] + ')</b>' + (e.time || '') + '</div>' +
       '<div class="ev-t">' + esc(e.text) + (d.getFullYear() !== new Date().getFullYear() ? ' <small>' + d.getFullYear() + '</small>' : '') + '</div>' +
       badge + '</div>';
   });
@@ -272,7 +284,7 @@ function renderDays() {
           '<span class="tx" onclick="openEvent(\'' + m.e.id + '\')"><span class="tag event">일정</span>' + esc(m.e.text) + '</span><span class="handle" style="visibility:hidden">≡</span></li>';
       } else {
         var it = m.x;
-        h += '<li class="it" data-id="' + it.id + '"><button class="chk" onclick="doneItem(\'' + k + '\',\'' + it.id + '\', this)" aria-label="완료"></button>' +
+        h += '<li class="it' + (it.done ? ' done' : '') + '" data-id="' + it.id + '"><button class="chk" onclick="doneItem(\'' + k + '\',\'' + it.id + '\', this)" aria-label="완료"></button>' +
           '<span class="tm' + (it.time ? '' : ' none') + '">' + (it.time || '--:--') + '</span>' +
           (it.kind === 'bring'
             ? '<span class="tx"><span class="tag bring" onclick="openItem(\'' + k + '\',\'' + it.id + '\')">챙길 것</span>' + things(it).map(function (t, n) {
@@ -333,10 +345,14 @@ function takeThing(k, id, n, btn) {
     });
   }, 150);
 }
+/* 두 번 눌러 지우기: 처음엔 ✓ 표시만 (그대로 남음), ✓ 상태에서 한 번 더 누르면 지움 */
+function firstTap(obj) { if (obj && !obj.done) { obj.done = true; save(); render(); return true; } return false; }
+function unmark(obj) { if (obj && obj.done) { obj.done = false; save(); render(); return true; } return false; }
 function doneItem(k, id, btn) {
   var list = S.days[k], i = list.findIndex(function (x) { return x.id === id; });
   if (i < 0) return;
   var it = list[i], li = btn.closest('.it');
+  if (firstTap(it)) return;
   li.classList.add('gone');
   setTimeout(function () {
     list.splice(i, 1); save(); renderDays();
@@ -373,6 +389,7 @@ function addEThing() {
 }
 function openItem(k, id) {
   var it = S.days[k].find(function (x) { return x.id === id; }); if (!it) return;
+  if (unmark(it)) return;
   var bring = it.kind === 'bring';
   _eThings = bring ? things(it).slice() : null;
   sheet('<h3>' + (bring ? '챙길 것 고치기' : '계획 고치기') + '</h3>' +
@@ -581,11 +598,12 @@ function applyPresets(type, k) {
    ========================================================= */
 function openEvent(id) {
   var e = id ? S.events.find(function (x) { return x.id === id; }) : { date: key(new Date(Date.now() + 7 * 864e5)), time: '', text: '' };
+  if (id && unmark(e)) return;
   if (e.raw) {
     sheet('<h3>일정 고치기</h3>' +
       '<div class="field"><label>내용 (적힌 그대로 보여요)</label><input type="text" id="v_text" value="' + esc(e.text) + '"></div>' +
-      '<div class="field"><label>D-day 날짜 (없어도 돼요)</label><input type="date" id="v_date" value="' + (e.date || '') + '"></div>' +
-      '<div class="btns"><button class="btn red" onclick="delEvent(\'' + id + '\')">지우기</button><button class="btn" onclick="moveEvent(\'' + id + '\',-1)">위로</button><button class="btn" onclick="moveEvent(\'' + id + '\',1)">아래로</button><button class="btn pri" onclick="saveEvent(\'' + id + '\')">저장</button></div>');
+      '<div class="field"><label>D-day 날짜 (이 날짜로 줄을 세워요 · 없으면 맨 아래)</label><input type="date" id="v_date" value="' + (e.date || '') + '"></div>' +
+      '<div class="btns"><button class="btn red" onclick="delEvent(\'' + id + '\')">지우기</button><button class="btn pri" onclick="saveEvent(\'' + id + '\')">저장</button></div>');
     return;
   }
   sheet('<h3>' + (id ? '일정 고치기' : '앞으로의 일정 추가') + '</h3>' +
@@ -618,6 +636,7 @@ function saveEvent(id) {
 }
 // 목록에서 ○ 를 눌러 바로 지우기 (4초 안에 되돌리기 가능)
 function quickDelEvent(id, btn) {
+  if (firstTap(S.events.find(function (e) { return e.id === id; }))) return;
   var row = btn.closest('.ev'); if (row) row.classList.add('gone');
   setTimeout(function () {
     var i = S.events.findIndex(function (e) { return e.id === id; }); if (i < 0) return;
@@ -643,7 +662,7 @@ function renderMemos() {
     if (m.type === 'list') {
       h += '<ul class="memo-items items" data-memo="' + m.id + '">';
       m.items.forEach(function (it) {
-        h += '<li class="mi it" data-id="' + it.id + '"><button class="chk" onclick="doneMemo(\'' + m.id + '\',\'' + it.id + '\', this)"></button><span class="tx" onclick="editMemoItem(\'' + m.id + '\',\'' + it.id + '\')">' + esc(it.text) + '</span><span class="handle" data-mdrag="' + it.id + '">≡</span></li>';
+        h += '<li class="mi it' + (it.done ? ' done' : '') + '" data-id="' + it.id + '"><button class="chk" onclick="doneMemo(\'' + m.id + '\',\'' + it.id + '\', this)"></button><span class="tx" onclick="editMemoItem(\'' + m.id + '\',\'' + it.id + '\')">' + esc(it.text) + '</span><span class="handle" data-mdrag="' + it.id + '">≡</span></li>';
       });
       h += '</ul><div class="addrow" style="padding:8px 0 0"><input type="text" id="mx_' + m.id + '" placeholder="추가" enterkeyhint="done" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addMemo(\'' + m.id + '\')}"><button class="go" onclick="addMemo(\'' + m.id + '\')">추가</button></div>';
     } else {
@@ -669,6 +688,7 @@ function addMemo(id) {
 }
 function doneMemo(id, itemId, btn) {
   var m = M(id), i = m.items.findIndex(function (x) { return x.id === itemId; }), it = m.items[i];
+  if (firstTap(it)) return;
   btn.closest('.mi').classList.add('gone');
   setTimeout(function () {
     m.items.splice(i, 1); save(); renderMemos();
@@ -677,6 +697,7 @@ function doneMemo(id, itemId, btn) {
 }
 function editMemoItem(id, itemId) {
   var it = M(id).items.find(function (x) { return x.id === itemId; });
+  if (unmark(it)) return;
   var v = prompt('고치기', it.text); if (v === null) return;
   v = v.trim(); if (v) it.text = v; save(); renderMemos();
 }
