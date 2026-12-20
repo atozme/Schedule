@@ -110,6 +110,15 @@ input, textarea { font: inherit; color: inherit; }
 .pinmk { color: var(--faint); font-size: 12px; margin-left: 5px; }
 .day-h .menu { margin-left: auto; color: var(--faint); font-size: 18px; padding: 0 4px; }
 .items { list-style: none; }
+/* 줄 사이 틈: 누르면 그 자리에 입력칸 */
+.gap { position: relative; height: 0; list-style: none; z-index: 3; }
+.gap::before { content: ''; position: absolute; left: 44px; right: 40px; top: -9px; height: 18px; }
+.gap.flash::after { content: ''; position: absolute; left: 44px; right: 12px; top: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+.insrow { display: flex; gap: 6px; padding: 6px 10px 6px 12px; background: var(--chip); border-radius: 12px; margin: 2px 6px; align-items: center; }
+.insrow input { border: none; background: var(--card); border-radius: 9px; padding: 8px 9px; font-size: 16px; color: var(--text); outline: none; }
+.insrow input.tin { width: 64px; flex: 0 0 64px; text-align: center; padding: 8px 4px; }
+.insrow input.gx { flex: 1; min-width: 0; }
+.insrow button { color: var(--accent); font-weight: 700; font-size: 15px; padding: 6px 4px; }
 .it { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px 7px 12px; position: relative; background: var(--card); transition: background .15s, opacity .2s, transform .2s; }
 .ev.dragging, .it.dragging { transition: none !important; position: relative; }
 .ev.dragging { background: var(--chip); box-shadow: 0 6px 18px rgba(0,0,0,.15); z-index: 5; border-radius: 10px; }
@@ -133,7 +142,7 @@ input, textarea { font: inherit; color: inherit; }
 .thing:active { opacity: .5; }
 .thing.bye { opacity: 0; transform: scale(.7); }
 .handle { width: 30px; flex-shrink: 0; text-align: center; color: var(--faint); font-size: 18px; touch-action: pan-y; -webkit-touch-callout: none; cursor: grab; padding-top: 0; user-select: none; -webkit-user-select: none; }
-.ins { display: block; width: 100%; height: 0; position: relative; }
+
 .empty-day { color: var(--faint); font-size: 14px; padding: 8px 16px; }
 
 /* 추가 줄 */
@@ -428,7 +437,15 @@ function renderDays() {
     h += '<ul class="items" data-day="' + k + '">';
     var merged = S.days[k].map(function (x) { return x.kind === 'event' ? { e: evOf(x), x: x } : { x: x }; }).filter(function (m) { return !m.x || m.x.kind !== 'event' || m.e; });
     if (!merged.length) h += '<li class="empty-day">아직 계획이 없어요.</li>';
+    var gapHtml = function (beforeId) {
+      if (_gap && _gap.k === k && _gap.before === beforeId)
+        return '<li class="insrow" id="gapRow"><input type="text" class="tin" inputmode="decimal" placeholder="시간" autocomplete="off" id="gi_t" onblur="fixTime(this);gapBlur()">' +
+          '<input type="text" class="gx" id="gi_x" placeholder="여기에 넣을 일" enterkeyhint="done" onblur="gapBlur()" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addGap()}">' +
+          '<button onmousedown="event.preventDefault()" onclick="addGap()">넣기</button></li>';
+      return '<li class="gap" onclick="openGap(\'' + k + '\',\'' + beforeId + '\', this)"></li>';
+    };
     merged.forEach(function (m) {
+      h += gapHtml(m.x.id);
       if (m.e) {
         h += '<li class="it' + (m.x.done ? ' done' : '') + '" data-id="' + m.x.id + '" data-ev="' + m.e.id + '"><button class="chk" onclick="doneEventRow(\'' + k + '\',\'' + m.x.id + '\', this)" aria-label="완료"></button>' +
           '<span class="tm' + (m.e.time ? '' : ' none') + '">' + (m.e.time || '--:--') + '</span>' +
@@ -445,6 +462,7 @@ function renderDays() {
           '<span class="handle" data-drag="' + it.id + '">≡</span></li>';
       }
     });
+    if (_gap && _gap.k === k && _gap.before === '') h += gapHtml('');
     h += '</ul>';
     h += '<div class="addrow"><input type="text" class="tin" inputmode="decimal" placeholder="시간" autocomplete="off" id="t_' + k + '" onblur="fixTime(this)"><input type="text" id="x_' + k + '" placeholder="할 일" enterkeyhint="done" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addItem(\'' + k + '\')}">' +
       '<button class="go" onclick="addItem(\'' + k + '\')">추가</button></div>' +
@@ -452,6 +470,7 @@ function renderDays() {
   });
   document.getElementById('days').innerHTML = h;
   bindDrag();
+  var gx = document.getElementById('gi_x'); if (gx && _gap && _gap.focus) { _gap.focus = false; gx.focus(); }
 }
 
 /* =========================================================
@@ -499,6 +518,31 @@ function tv(id) {
   if (t === null) { toast('시간을 17:00, 1700, 17시처럼 넣어 주세요'); el.focus(); }
   else el.value = t;
   return t;
+}
+/* 줄 사이 끼워 넣기: 틈을 누르면 그 자리에 입력칸이 열리고, 넣은 뒤에도 그 아래에 계속 넣을 수 있음 */
+var _gap = null;
+function openGap(k, beforeId, el) {
+  if (el) el.classList.add('flash');
+  _gap = { k: k, before: beforeId, focus: true }; renderDays();
+}
+function gapBlur() {
+  setTimeout(function () {
+    var row = document.getElementById('gapRow'); if (!row || !_gap) return;
+    if (row.contains(document.activeElement)) return;
+    if (document.getElementById('gi_x').value.trim() || document.getElementById('gi_t').value.trim()) return;
+    _gap = null; renderDays();
+  }, 150);
+}
+function addGap() {
+  if (!_gap) return;
+  var k = _gap.k, x = document.getElementById('gi_x'), text = x.value.trim();
+  if (!text) { x.focus(); return; }
+  var tm = tv('gi_t'); if (tm === null) return;
+  if (!tm) { var q = quickTime(text); if (q) { tm = q.time; text = q.text; } }
+  var list = S.days[k], at = _gap.before ? list.findIndex(function (it) { return it.id === _gap.before; }) : list.length;
+  if (at < 0) at = list.length;
+  list.splice(at, 0, { id: uid(), time: tm, text: text, kind: '' });
+  save(); _gap.focus = true; renderDays();
 }
 /* 빠른 입력: '19시 운동', '7시반 기상', '오후 3시 미팅', '19:00 운동', '9시 20분 출발' → 시간과 내용으로 나눔 */
 function quickTime(text) {
